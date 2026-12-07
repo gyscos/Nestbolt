@@ -569,7 +569,7 @@ fn angles(part: &Part, options: Options) -> Result<Vec<f64>> {
 ///
 /// Jagua keeps one separation between parts and between a part and its
 /// container or zones. Rectangular sheets move their walls so that parts keep
-/// only the edge clearance from them ([`edge_expansion`]), so the part
+/// only the edge clearance from them ([`Spacing::expansion`]), so the part
 /// clearance sets the separation. Remnant outlines and defects stay in place
 /// and keep the separation, which must then also cover the edge clearance.
 fn separation_clearance(job: &Job) -> f64 {
@@ -1086,8 +1086,8 @@ pub struct PreparedJob<'a> {
     containers: Vec<Vec<Container>>,
     guard: f64,
     separation: f64,
-    /// Per stock, how far its walls move outward: [`edge_expansion`].
-    expansions: Vec<f64>,
+    /// The separation's clearances; gives each stock's wall expansion.
+    spacing: Spacing,
     notes: Vec<String>,
     /// Per part, the free-rotation angles at which it fits, scanned on first need.
     fitting: Vec<OnceLock<Fitting>>,
@@ -1125,12 +1125,11 @@ impl<'a> PreparedJob<'a> {
             "invalid source job"
         );
         // Final validity is still checked independently.
-        let guard = conversion_guard(job);
         // Covers f32 rounding, jagua's inscribed round joins and its short-edge
         // removal before allowing contact placements.
         let spacing = Spacing::new(job);
+        let guard = spacing.guard;
         let separation = spacing.separation;
-        let expansions: Vec<f64> = job.stocks.iter().map(|s| spacing.expansion(s)).collect();
         let importer = Importer::new(
             CDEConfig {
                 item_surrogate_config: SPSurrogateConfig {
@@ -1199,7 +1198,7 @@ impl<'a> PreparedJob<'a> {
             containers,
             guard,
             separation,
-            expansions,
+            spacing,
             notes,
         })
     }
@@ -1253,7 +1252,7 @@ impl<'a> PreparedJob<'a> {
     fn search_bounds(&self, stock: usize, container: &Container) -> [f32; 4] {
         let b = container.outer_cd().bbox();
         let s = &self.job.stocks[stock];
-        let half = self.separation / 2.0 - self.expansions[stock];
+        let half = self.separation / 2.0 - self.spacing.expansion(s);
         [
             b.x_min.max((s.margins.left + half) as f32),
             b.y_min.max((s.margins.bottom + half) as f32),
@@ -1824,8 +1823,9 @@ mod fit_tests {
     fn a_size_just_too_small_for_the_edge_spacing_takes_no_parts() {
         // A 3 m offcut about as narrow as twice the 5 mm edge spacing: jagua
         // would reduce its deflated rectangle to a line. Every width leaves the
-        // squares to the 100 mm sheet.
-        for step in 0..=60 {
+        // squares to the 100 mm sheet, below the cutoff (about 10.13 mm here)
+        // and above it, where the offcut gets a region too narrow for them.
+        for step in (0..=60).chain(120..=200) {
             let mut source = square_job(20.0, 0.0, 5.0);
             source.parts[0].quantity = 2;
             let mut offcut = source.stocks[0].clone();
