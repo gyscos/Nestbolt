@@ -221,7 +221,8 @@ every part as one black path in the `CUT` group. With `keep_artwork`
 the colour of its outer contour and of each hole, and the unselected elements
 on its material become its marks: score lines, engraved fills, other colours.
 SVG exports then write each part's marks, moved with the part, in a `MARKS`
-group, followed by its contours in their source colours in the `CUT` group, so
+group, followed by its contours in their source colours (holes first) in the
+`CUT` group, so
 a laser that runs one step per colour (such as a Glowforge, which reads SVG
 only) gets a file it can cut without editing. Importing that file again still
 selects only `CUT`.
@@ -238,10 +239,13 @@ selects only `CUT`.
   edge, across a hole or notch, or over two parts. A fill is tested by the area it covers (every sub-path
   closed, by its fill rule), so an engrave may surround a hole but not cover
   it. Marks on no single part are left out whole (they are not clipped, and
-  `clip-path` is ignored), with a count of mark paths per colour; so are marks
-  whose geometry cannot be read.
-- Each sub-path of a stroke is a mark of its own; a fill's sub-paths stay
-  together and keep their `fill-rule`. An element both filled and stroked gives
+  `clip-path` is ignored), with a count of marks per colour; so are marks
+  whose geometry cannot be read, with the first reason.
+- Each sub-path of a stroke is a mark of its own. A fill is split into groups,
+  each outer ring with the rings directly inside it (its cut-outs), so one
+  compound engrave path can hold the engraves of several parts; each group
+  keeps the fill's `fill-rule`. Marks keep their colour and fill rule only:
+  strokes are written solid, 0.1 mm wide. An element both filled and stroked gives
   both. Transparent paints (`none`, `transparent`, zero alpha), zero
   opacities, zero stroke widths, strokes with no length and fills that cover
   no area (SVG's default fill on a line) make no marks. Stock outlines (the

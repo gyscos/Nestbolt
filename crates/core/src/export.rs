@@ -453,7 +453,9 @@ pub fn svg_with_review_paths(
             // No group per part: an importer reads a group's id as a layer
             // name, and a part id such as `bend-bracket-1` names an ignored one.
             let colors = std::iter::once(&art.outer_color).chain(&art.hole_colors);
-            for (index, (c, color)) in contours.iter().zip(colors).enumerate() {
+            let cuts: Vec<_> = contours.iter().zip(colors).enumerate().collect();
+            // Holes before the outline, for lasers that cut in document order.
+            for (index, (c, color)) in cuts.iter().skip(1).chain(cuts.iter().take(1)) {
                 let mut d = String::new();
                 svg_path(&c.transformed(&flip), &mut d, true);
                 svg_stroke(&mut out, &format!("{id}-cut-{index}"), svg_color(color), &d)?;

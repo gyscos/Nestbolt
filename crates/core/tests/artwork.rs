@@ -122,8 +122,8 @@ fn marks_off_the_material_are_left_out() {
     let artwork = library.parts[0].artwork.as_ref().unwrap();
     assert_eq!(artwork.marks.len(), 5);
     for expected in [
-        "left out 3 mark path(s) of colour #0000ff that lie on no single part",
-        "left out 1 mark path(s) of colour #000000 that lie on no single part",
+        "left out 3 mark(s) of colour #0000ff that lie on no single part",
+        "left out 1 mark(s) of colour #000000 that lie on no single part",
     ] {
         assert!(
             has_warning(&library, expected),
@@ -150,6 +150,27 @@ fn marks_flush_with_a_curved_edge_are_kept() {
 }
 
 #[test]
+fn one_compound_engrave_path_marks_several_parts() {
+    // Two plates and one fill holding an engrave for each, the second with a
+    // cut-out.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="40mm" viewBox="0 0 100 40">
+<path fill="none" stroke="#00a000" d="M0,0H40V40H0Z"/>
+<path fill="none" stroke="#00a000" d="M50,0H90V40H50Z"/>
+<path fill="#000000" fill-rule="evenodd" stroke="none" d="M5,5H15V15H5Z M55,5H75V25H55Z M60,10H70V20H60Z"/>
+</svg>"##;
+    let library = import_with("pair.svg", svg, &["#00a000"], true);
+    let counts: Vec<_> = library
+        .parts
+        .iter()
+        .map(|p| {
+            let marks = &p.artwork.as_ref().unwrap().marks;
+            marks.iter().map(|m| m.paths.len()).collect::<Vec<_>>()
+        })
+        .collect();
+    assert_eq!(counts, [vec![1], vec![2]], "{:?}", library.warnings);
+}
+
+#[test]
 fn a_line_across_a_notch_is_left_out() {
     // An L-shaped part; the line's ends are on it, but it cuts the corner of
     // the notch.
@@ -162,7 +183,7 @@ fn a_line_across_a_notch_is_left_out() {
     assert_eq!(library.parts[0].artwork.as_ref().unwrap().marks.len(), 1);
     assert!(has_warning(
         &library,
-        "left out 1 mark path(s) of colour #0000ff"
+        "left out 1 mark(s) of colour #0000ff"
     ));
 }
 
@@ -211,7 +232,7 @@ fn a_fill_is_tested_by_the_area_it_covers() {
     assert_eq!(marks[5].paint, Paint::Fill(FillRule::EvenOdd));
     assert!(has_warning(
         &library,
-        "left out 2 mark path(s) of colour #000000 that lie on no single part"
+        "left out 2 mark(s) of colour #000000 that lie on no single part"
     ));
 }
 
@@ -384,6 +405,9 @@ fn exported_marks_follow_their_placements() {
             .chain(artwork.hole_colors.iter().map(String::as_str))
             .collect();
         assert_eq!(strokes, expected);
+        // Holes are cut before the outline.
+        let position = |suffix: &str| text.find(&format!("\"{id}-{suffix}\"")).unwrap();
+        assert!(position("cut-1") < position("cut-0") && position("cut-2") < position("cut-0"));
         let to_sheet = Affine::placement(&placement.transform);
         for (index, mark) in artwork.marks.iter().enumerate() {
             let node = element(&xml, &format!("{id}-mark-{index}"));
