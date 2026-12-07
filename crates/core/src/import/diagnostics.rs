@@ -96,7 +96,7 @@ pub enum ImportEntry {
     UnitsMissing,
     PossibleInches,
     SvgSliceNotClipped,
-    /// Unselected elements kept as artwork that lie inside no part's outline.
+    /// Unselected elements kept as artwork that lie on no single part's material.
     MarksOutsideParts {
         color: String,
         count: usize,

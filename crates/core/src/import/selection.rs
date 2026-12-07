@@ -7,10 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Diagnostics, FailureReason, Import, ImportEntry, ImportFailed, ImportReport, ImportSource,
-    ImportedPart, Options, Piece, SkipReason, assemble,
+    ImportedPart, Options, Piece, SILENT_JOIN_MM, SkipReason, assemble, dist,
 };
-use crate::artwork::{Mark, Paint};
-use crate::curves::{Contour, contains};
+use crate::artwork::{Mark, Paint, Subpath};
+use crate::curves::{Contour, Point, contains};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -24,7 +24,8 @@ pub struct Channel {
 pub(super) struct DrawingEntity {
     pub layer: String,
     pub color: String,
-    pub paint: Paint,
+    /// Each paint the entity is drawn with, and its colour.
+    pub paints: Vec<(Paint, String)>,
     pub kind: String,
     pub id: Option<String>,
     pub ignored: Option<(SkipReason, &'static str)>,
@@ -171,24 +172,6 @@ impl Drawing {
                     (0, Exclusion::Ignored(source, reason))
                 });
                 *count += 1;
-            } else if !selected && geometry && options.keep_artwork {
-                // Unreadable geometry outside the cut selection is left out,
-                // as it would be without artwork.
-                if let (Ok(entity_pieces), false) = (e.pieces, inspect_only) {
-                    marks.push(Mark {
-                        color,
-                        paint: e.paint,
-                        paths: entity_pieces
-                            .into_iter()
-                            .filter(|p| !p.segments.is_empty())
-                            .map(|p| Contour {
-                                start: p.start,
-                                segments: p.segments,
-                            })
-                            .collect(),
-                    });
-                }
-                continue;
             } else if !selected && geometry {
                 let group = format!(
                     "geometry on layer {:?}, colour {color}: excluded by cut selection",
@@ -205,11 +188,20 @@ impl Drawing {
                 });
                 *count += 1;
             }
-            if selected && !inspect_only {
+            if inspect_only {
+                continue;
+            }
+            if selected {
                 pieces.extend(e.pieces?.into_iter().map(|mut piece| {
                     piece.source.color = Some(color.clone());
                     piece
                 }));
+            } else if options.keep_artwork
+                && geometry
+                && ignore.is_none()
+                && let Ok(entity_pieces) = e.pieces
+            {
+                marks.extend(entity_marks(entity_pieces, e.paints));
             }
         }
         report.layers = layers.into_values().collect();
@@ -269,7 +261,7 @@ impl Drawing {
             vec![]
         } else {
             let mut parts = assemble(pieces, options, &mut warnings, &mut report)?;
-            attach_marks(&mut parts, marks, &mut warnings);
+            attach_marks(&mut parts, marks, options.tolerance, &mut warnings);
             parts
         };
         report.entries = warnings.entries;
@@ -289,20 +281,58 @@ impl Drawing {
     }
 }
 
-/// Give each mark to the smallest part whose outline holds its first point;
-/// report the marks that lie in no part, per colour.
-fn attach_marks(parts: &mut [ImportedPart], marks: Vec<Mark>, warnings: &mut Diagnostics) {
+/// One mark per paint of an unselected entity, with its non-empty sub-paths.
+fn entity_marks(pieces: Vec<Piece>, paints: Vec<(Paint, String)>) -> Vec<Mark> {
+    let paths: Vec<Subpath> = pieces
+        .into_iter()
+        .filter(|p| !p.segments.is_empty())
+        .map(|p| Subpath {
+            closed: dist(p.start, p.end()) <= SILENT_JOIN_MM,
+            path: Contour {
+                start: p.start,
+                segments: p.segments,
+            },
+        })
+        .collect();
+    if paths.is_empty() {
+        return vec![];
+    }
+    paints
+        .into_iter()
+        .map(|(paint, color)| Mark {
+            color: color_key(&color),
+            paint,
+            paths: paths.clone(),
+        })
+        .collect()
+}
+
+/// Give each mark to the smallest part whose material holds all of it: inside
+/// the outer contour and outside every hole, to within twice the flattening
+/// `tolerance` of their boundaries so that lines may run edge to edge. Report
+/// the marks that lie on no single part, per colour.
+fn attach_marks(
+    parts: &mut [ImportedPart],
+    marks: Vec<Mark>,
+    tolerance: f64,
+    warnings: &mut Diagnostics,
+) {
+    let slack = 2.0 * tolerance;
     let mut outside = BTreeMap::<String, usize>::new();
     for mark in marks {
-        let Some(probe) = mark.paths.first().map(|p| p.start) else {
-            continue;
-        };
-        let owner = parts
-            .iter_mut()
-            .filter(|p| contains(&p.polygon.outer, probe))
-            .min_by(|a, b| a.area.total_cmp(&b.area))
-            .and_then(|p| p.artwork.as_mut());
-        match owner {
+        let points: Option<Vec<Point>> = mark
+            .paths
+            .iter()
+            .map(|p| p.points(tolerance).ok())
+            .collect::<Option<Vec<_>>>()
+            .map(|paths| paths.concat());
+        let owner = points.and_then(|points| {
+            parts
+                .iter_mut()
+                .filter(|p| points.iter().all(|&q| on_material(&p.polygon, q, slack)))
+                .min_by(|a, b| a.area.total_cmp(&b.area))
+        });
+        match owner.and_then(|p| p.artwork.as_mut()) {
             Some(artwork) => artwork.marks.push(mark),
             None => *outside.entry(mark.color).or_default() += 1,
         }
@@ -314,8 +344,33 @@ fn attach_marks(parts: &mut [ImportedPart], marks: Vec<Mark>, warnings: &mut Dia
                 count,
             },
             format!(
-                "left out {count} unselected element(s) of colour {color} that lie inside no part"
+                "left out {count} unselected element(s) of colour {color} that lie on no single part"
             ),
         );
     }
+}
+
+/// Whether `q` is on the polygon's material, or within `slack` of its boundary.
+fn on_material(polygon: &nestbolt_validator::Polygon, q: Point, slack: f64) -> bool {
+    let near = |ring: &[Point]| ring_distance(ring, q) <= slack;
+    (contains(&polygon.outer, q) || near(&polygon.outer))
+        && polygon.holes.iter().all(|h| !contains(h, q) || near(h))
+}
+
+/// Distance from `q` to a closed ring's edges.
+fn ring_distance(ring: &[Point], q: Point) -> f64 {
+    let segment = |a: Point, b: Point| {
+        let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+        let length2 = dx * dx + dy * dy;
+        let t = if length2 > 0.0 {
+            (((q[0] - a[0]) * dx + (q[1] - a[1]) * dy) / length2).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        (q[0] - a[0] - t * dx).hypot(q[1] - a[1] - t * dy)
+    };
+    ring.iter()
+        .zip(ring.iter().cycle().skip(1))
+        .map(|(&a, &b)| segment(a, b))
+        .fold(f64::INFINITY, f64::min)
 }

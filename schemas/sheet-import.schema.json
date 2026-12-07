@@ -441,7 +441,7 @@
           "type": "object"
         },
         {
-          "description": "Unselected elements kept as artwork that lie inside no part's outline.",
+          "description": "Unselected elements kept as artwork that lie on no single part's material.",
           "properties": {
             "color": {
               "type": "string"

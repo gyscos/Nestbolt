@@ -240,7 +240,7 @@ impl Piece {
     }
 }
 
-fn dist(a: Point, b: Point) -> f64 {
+pub(super) fn dist(a: Point, b: Point) -> f64 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
 
@@ -1281,7 +1281,7 @@ fn read_svg(text: &str, options: &Options, inspect_only: bool) -> Result<Import>
             drawing.entities.push(DrawingEntity {
                 layer: style.layer.clone(),
                 color: style.color(),
-                paint: style.paint(),
+                paints: style.paints(),
                 kind: name.into(),
                 id: id.map(str::to_owned),
                 ignored,
@@ -1989,8 +1989,8 @@ fn dxf_pieces(
         }
         drawing.entities.push(DrawingEntity {
             layer: style.layer,
+            paints: vec![(Paint::Stroke, style.color.clone())],
             color: style.color,
-            paint: Paint::Stroke,
             kind: e.kind.into(),
             id: None,
             ignored,
