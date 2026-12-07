@@ -250,8 +250,9 @@ selects only `CUT`.
   both. Transparent paints (`none`, `transparent`, zero alpha), zero
   opacities, zero stroke widths, strokes with no length and fills that cover
   no area (SVG's default fill on a line) make no marks. Stock outlines (the
-  SHEET layer, or the chosen sheet layers), elements on bend, extent or construction layers, hidden
-  elements, images and text are never marks: convert text to paths.
+  SHEET layer, or the chosen sheet layers), elements on bend, extent or
+  construction layers, hidden elements, images, text, and DXF hatches and
+  solids are never marks: convert text to paths and hatches to outlines.
 - A part with marks cannot be mirrored: its scores and engraves would end up on
   the back face.
 - DXF colour numbers are written as their colours in AutoCAD's default
@@ -261,8 +262,9 @@ selects only `CUT`.
 - With lead-ins or common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON`
   (`#0000ff`) groups are added beside the coloured contours: choose source
   colours that differ from them, or the laser merges those steps. Importing
-  such a sheet again with `keep_artwork` makes its `COMMON` paths marks of one
-  of the parts that share them; lead-ins lie off the parts and are left out.
+  such a sheet again with `keep_artwork` leaves its lead-ins out (they lie off
+  the parts); its `COMMON` paths, half a kerf off each outline, become marks
+  only with a kerf of at most 0.2 mm.
 
 ## Export colours and LightBurn
 

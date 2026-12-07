@@ -190,6 +190,21 @@ fn overlapping_fill_rings_stay_together() {
 }
 
 #[test]
+fn self_intersecting_fills_are_kept() {
+    // A bowtie, whose lobes wind opposite ways (signed area about 0), and an
+    // open zig-zag, which SVG's default fill fills as triangles.
+    let library = import(
+        &plate_with(
+            r##"<path fill="#000000" stroke="none" d="M22,28 L28,34 L28,28 L22,34 Z"/>
+<path d="M30,28 L33,34 L36,28 L39,34"/>"##,
+        ),
+        true,
+    );
+    let marks = &library.parts[0].artwork.as_ref().unwrap().marks;
+    assert_eq!(marks.len(), 7, "{:?}", library.warnings);
+}
+
+#[test]
 fn a_line_across_a_notch_is_left_out() {
     // An L-shaped part; the line's ends are on it, but it cuts the corner of
     // the notch.
