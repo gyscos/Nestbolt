@@ -254,8 +254,8 @@ impl std::fmt::Display for Unfit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "part {} does not fit any sheet at its allowed rotations while keeping the edge \
-             spacing from the usable sheet edges; more time will not help",
+            "part {} does not fit any sheet at its allowed rotations while keeping at least \
+             the edge spacing from the usable sheet edges; more time will not help",
             self.part
         )
     }
@@ -620,10 +620,11 @@ fn container_regions(
     if stock.outline.is_empty() {
         let width = stock.width - m.left - m.right + 2.0 * expansion;
         let height = stock.height - m.bottom - m.top + 2.0 * expansion;
-        ensure!(
-            width > separation && height > separation,
-            "sheet margins and clearances leave no usable area"
-        );
+        // A size too small for the edge spacing takes no parts, as one with no
+        // sheets left; the fit check names a part that fits no size.
+        if width <= separation || height <= separation {
+            return Ok(vec![]);
+        }
         let container = ExtContainer {
             id: index as u64,
             shape: ExtShape::Rectangle {
@@ -1771,14 +1772,28 @@ mod fit_tests {
 
     #[test]
     fn rectangular_sheets_keep_only_the_edge_spacing_from_their_usable_edges() {
-        // 1 mm part spacing and no edge spacing: a 97.9 mm square fits the
-        // 98 mm usable square, with only the conversion guard to spare.
+        // 1 mm part spacing and no edge spacing: a square fits the 98 mm
+        // usable square up to its full width, less the engine's margins.
         assert!(fits_and_constructs(&square_job(97.0, 1.0, 0.0)));
-        assert!(fits_and_constructs(&square_job(97.9, 1.0, 0.0)));
-        assert!(!fits_and_constructs(&square_job(98.1, 1.0, 0.0)));
+        assert!(fits_and_constructs(&square_job(97.99, 1.0, 0.0)));
+        assert!(!fits_and_constructs(&square_job(98.01, 1.0, 0.0)));
         // An edge spacing larger than the part spacing is still kept.
         assert!(fits_and_constructs(&square_job(89.9, 1.0, 4.0)));
         assert!(!fits_and_constructs(&square_job(90.1, 1.0, 4.0)));
+    }
+
+    #[test]
+    fn a_size_too_small_for_the_edge_spacing_takes_no_parts() {
+        // A 9 mm offcut cannot hold anything 5 mm from its edges; the parts go
+        // on the other size instead of failing the job.
+        let mut source = square_job(20.0, 1.0, 5.0);
+        source.parts[0].quantity = 4;
+        let mut offcut = source.stocks[0].clone();
+        offcut.id = "offcut".into();
+        (offcut.width, offcut.height) = (9.0, 9.0);
+        offcut.margins = Margins::default();
+        source.stocks.push(offcut);
+        assert!(fits_and_constructs(&source));
     }
 
     #[test]
