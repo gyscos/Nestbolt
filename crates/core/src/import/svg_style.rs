@@ -12,6 +12,10 @@ pub(super) struct Style {
     stroke: String,
     fill: String,
     fill_rule: String,
+    /// `fill-opacity`, `stroke-opacity` and `stroke-width`, as written.
+    fill_opacity: String,
+    stroke_opacity: String,
+    stroke_width: String,
     current_color: String,
     pub hidden: bool,
 }
@@ -23,6 +27,9 @@ impl Default for Style {
             stroke: "none".into(),
             fill: "black".into(),
             fill_rule: "nonzero".into(),
+            fill_opacity: "1".into(),
+            stroke_opacity: "1".into(),
+            stroke_width: "1".into(),
             current_color: "black".into(),
             hidden: false,
         }
@@ -115,6 +122,9 @@ impl Style {
             "stroke",
             "fill",
             "fill-rule",
+            "fill-opacity",
+            "stroke-opacity",
+            "stroke-width",
             "color",
             "display",
             "visibility",
@@ -148,6 +158,9 @@ impl Style {
             ("stroke", &mut next.stroke),
             ("fill", &mut next.fill),
             ("fill-rule", &mut next.fill_rule),
+            ("fill-opacity", &mut next.fill_opacity),
+            ("stroke-opacity", &mut next.stroke_opacity),
+            ("stroke-width", &mut next.stroke_width),
             ("color", &mut next.current_color),
         ] {
             if let Some(value) = values.get(key).filter(|v| v.as_str() != "inherit") {
@@ -165,21 +178,29 @@ impl Style {
         next
     }
 
-    /// Each paint the element is drawn with, and its colour: a stroke, a
-    /// fill, both or none.
+    /// Each paint the element is visibly drawn with, and its colour: a stroke,
+    /// a fill, both or none. Transparent paints, zero opacities and a zero
+    /// stroke width draw nothing.
     pub fn paints(&self) -> Vec<(Paint, String)> {
         let rule = if self.fill_rule == "evenodd" {
             FillRule::EvenOdd
         } else {
             FillRule::NonZero
         };
+        let zero = |value: &str| {
+            let number = value
+                .trim()
+                .trim_end_matches(|c: char| c.is_ascii_alphabetic() || c == '%');
+            number.parse::<f64>().is_ok_and(|v| v <= 0.0)
+        };
+        let stroke_drawn = !zero(&self.stroke_opacity) && !zero(&self.stroke_width);
         [
-            (Paint::Stroke, &self.stroke),
-            (Paint::Fill(rule), &self.fill),
+            (Paint::Stroke, &self.stroke, stroke_drawn),
+            (Paint::Fill(rule), &self.fill, !zero(&self.fill_opacity)),
         ]
         .into_iter()
-        .filter(|(_, paint)| paint.as_str() != "none")
-        .map(|(kind, paint)| (kind, self.resolve(paint)))
+        .filter(|(_, paint, drawn)| *drawn && !matches!(paint.as_str(), "none" | "transparent"))
+        .map(|(kind, paint, _)| (kind, self.resolve(paint)))
         .collect()
     }
 

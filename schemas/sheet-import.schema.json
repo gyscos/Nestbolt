@@ -441,6 +441,19 @@
           "type": "object"
         },
         {
+          "description": "`keep_artwork` with no layer or colour chosen: every contour is cut.",
+          "properties": {
+            "kind": {
+              "const": "artwork_without_selection",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
           "description": "Unselected elements kept as artwork that lie on no single part's material.",
           "properties": {
             "color": {

@@ -436,9 +436,9 @@ fn close(mut piece: Piece) -> Contour {
 }
 
 /// Clipper2 coordinates: nanometres, as the validator uses.
-const NM: f64 = 1_000_000.0;
+pub(super) const NM: f64 = 1_000_000.0;
 
-fn to_path(ring: &[Point]) -> clipper2_rust::Path64 {
+pub(super) fn to_path(ring: &[Point]) -> clipper2_rust::Path64 {
     ring.iter()
         .map(|p| {
             clipper2_rust::Point64::new((p[0] * NM).round() as i64, (p[1] * NM).round() as i64)

@@ -130,11 +130,14 @@ G7 passed in the [recorded real Claude Code run](../benchmarks/results/g7-claude
 [v0.2.0](https://github.com/skulitom/Nestbolt/releases/tag/v0.2.0) was released on 2026-11-28, with native archives, notices, checksums and the Windows MCPB, and its [registry publication](https://github.com/skulitom/Nestbolt/actions/runs/46159112353) succeeded the same day. [v0.1.0](https://github.com/skulitom/Nestbolt/releases/tag/v0.1.0) (2026-10-14) and the [v0.2.0-alpha.1 preview](https://github.com/skulitom/Nestbolt/releases/tag/v0.2.0-alpha.1) (2026-10-16, with its [release checks](RELEASE_READINESS.md)) remain available. [Status](STATUS.md) distinguishes completed gates from outstanding requirements. Registry publication remains a separate action after each stable release.
 
 
-## Imported sheet boundaries
+## Colours, scores and engraves
 
-`import_parts` takes `keep_artwork: true` to keep each part's source colours and
-the score lines and engraves inside it for SVG exports
+`import_parts` takes `keep_artwork: true`, with the cut `colors` or `layers`
+chosen, to keep each part's source colours and the score lines and engraves on
+it; SVG exports then write them back with each placed part
 ([importing](IMPORTING.md#colours-scores-and-engraves)).
+
+## Imported sheet boundaries
 
 `import_parts` discovers the `SHEET` layer independently of cut selection.
 `sheet_layers` chooses other stock layers. Its reply includes `sheet_outlines`

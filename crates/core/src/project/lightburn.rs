@@ -174,6 +174,9 @@ impl Library {
             });
         }
         let mut warnings = nesting.warnings.clone();
+        if options.keep_artwork {
+            warnings.push("keep_artwork is not needed for LightBurn projects: lbrn2 exports keep the project's artwork".into());
+        }
         if !nesting.fixed.is_empty() {
             warnings.push(format!("{} top-level Tool/output-off shapes stay at their original positions in every exported sheet", nesting.fixed.len()));
         }

@@ -432,6 +432,11 @@ impl Request {
                 "part {} needs a quantity of at least 1",
                 w.id
             );
+            ensure!(
+                !w.allow_mirror || p.artwork.as_ref().is_none_or(|a| a.marks.is_empty()),
+                "part {}: mirroring would put its scores and engraves on the back face; allow mirroring only for parts without them",
+                w.id
+            );
             parts.push(Part {
                 id: w.id.clone(),
                 quantity: w.quantity,
