@@ -439,6 +439,29 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "Unselected elements kept as artwork that lie inside no part's outline.",
+          "properties": {
+            "color": {
+              "type": "string"
+            },
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "marks_outside_parts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "color",
+            "count"
+          ],
+          "type": "object"
         }
       ]
     },

@@ -132,6 +132,10 @@ G7 passed in the [recorded real Claude Code run](../benchmarks/results/g7-claude
 
 ## Imported sheet boundaries
 
+`import_parts` takes `keep_artwork: true` to keep each part's source colours and
+the score lines and engraves inside it for SVG exports
+([importing](IMPORTING.md#colours-scores-and-engraves)).
+
 `import_parts` discovers the `SHEET` layer independently of cut selection.
 `sheet_layers` chooses other stock layers. Its reply includes `sheet_outlines`
 summaries and a `sheet_outline_count`; actual polygons stay in the library.

@@ -1,5 +1,34 @@
 {
   "$defs": {
+    "Artwork": {
+      "additionalProperties": false,
+      "description": "Source colours of a part's cut contours, and the marks inside its outline.",
+      "properties": {
+        "hole_colors": {
+          "description": "Colour of each hole, in the order of the part's holes.",
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "marks": {
+          "items": {
+            "$ref": "#/$defs/Mark"
+          },
+          "type": "array"
+        },
+        "outer_color": {
+          "description": "Colour of the outer contour: `#rrggbb`, or `aci:<n>` from a DXF.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "outer_color",
+        "hole_colors",
+        "marks"
+      ],
+      "type": "object"
+    },
     "Channel": {
       "properties": {
         "entities": {
@@ -464,6 +493,29 @@
             "kind"
           ],
           "type": "object"
+        },
+        {
+          "description": "Unselected elements kept as artwork that lie inside no part's outline.",
+          "properties": {
+            "color": {
+              "type": "string"
+            },
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "marks_outside_parts",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "color",
+            "count"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -616,6 +668,17 @@
           "format": "double",
           "type": "number"
         },
+        "artwork": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Artwork"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Source colours and the marks inside the outline, from an import with\n`keep_artwork`; SVG exports write them back."
+        },
         "bounds_mm": {
           "items": {
             "format": "double",
@@ -709,6 +772,32 @@
       ],
       "type": "object"
     },
+    "Mark": {
+      "additionalProperties": false,
+      "description": "One source element that is not a cut contour of the part.",
+      "properties": {
+        "color": {
+          "description": "Source colour: `#rrggbb`, or `aci:<n>` from a DXF.",
+          "type": "string"
+        },
+        "paint": {
+          "$ref": "#/$defs/Paint"
+        },
+        "paths": {
+          "description": "Sub-paths in the part's coordinates. A sub-path that ends away from its\nstart is open.",
+          "items": {
+            "$ref": "#/$defs/Contour"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "color",
+        "paint",
+        "paths"
+      ],
+      "type": "object"
+    },
     "OpenContour": {
       "properties": {
         "end_gap_mm": {
@@ -752,6 +841,21 @@
         "end_gap_mm"
       ],
       "type": "object"
+    },
+    "Paint": {
+      "description": "How an element is drawn.",
+      "oneOf": [
+        {
+          "const": "stroke",
+          "description": "A line along the path (cut or score).",
+          "type": "string"
+        },
+        {
+          "const": "fill",
+          "description": "The area inside the path (engrave), even-odd.",
+          "type": "string"
+        }
+      ]
     },
     "Polygon": {
       "additionalProperties": false,

@@ -198,6 +198,23 @@ when present, otherwise fill colour. Presentation attributes, inline styles and
 simple tag/class/ID stylesheet rules are supported, including inheritance through
 groups and `<use>`. More complex CSS selectors require a plain SVG export with
 presentation attributes; the importer reports this fix instead of guessing.
+
+## Colours, scores and engraves
+
+By default only the selected cut contours are imported, and SVG exports write
+every part as one black path in the `CUT` group. With `keep_artwork`
+(`--keep-artwork` on the CLI, `keep_artwork: true` in MCP), each part also keeps
+the colour of its outer contour and of each hole, and every unselected element
+with geometry becomes a mark of the smallest part whose outline holds its first
+point: open score lines, engraved fills, other colours. SVG exports then write
+each part as a group, with its contours in their source colours and its marks
+moved with the part, so a laser that runs one step per colour (such as a
+Glowforge, which reads SVG only) gets a file it can cut without editing.
+Select the cut colours explicitly (`--colors '#00a000,#ff0000'`) so that open
+score lines are marks rather than open cut contours. Marks inside no part are
+left out with a warning per colour. Text is still left out: convert it to paths.
+When common-line or lead-in toolpaths replace a part's contours, the contours
+keep the `CUT` colour and only the marks are added. DXF exports are unchanged.
 Ordinary SVG DOCTYPE declarations are accepted without fetching external resources.
 Text and images require conversion to paths if they are to be cut.
 
