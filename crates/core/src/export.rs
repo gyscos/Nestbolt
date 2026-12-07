@@ -200,23 +200,33 @@ pub(crate) fn placed(
     Ok((out, stock.width * scale, stock.height * scale))
 }
 
-/// The artwork of each placement on a sheet, in placement order, with the
-/// placement's id (as [`placed`] names it) and map to sheet coordinates (Y up).
+/// One placed part's artwork.
+struct PlacedArtwork<'a> {
+    /// The placement's id, as [`placed`] names it.
+    id: String,
+    artwork: &'a Artwork,
+    /// The placement's map to sheet coordinates (Y up).
+    to_sheet: Affine,
+}
+
+/// The artwork of each placement on a sheet, in placement order.
 fn placed_artwork<'a>(
     job: &Job,
     layout: &Layout,
     sheet_id: &str,
     curves: &'a HashMap<String, Outline>,
-) -> Vec<(String, &'a Artwork, Affine)> {
+) -> Vec<PlacedArtwork<'a>> {
     let scale = job.units.to_mm();
     layout
         .placements
         .iter()
         .filter(|p| p.sheet_id == sheet_id)
         .filter_map(|p| {
-            let artwork = curves.get(&p.part_id)?.artwork.as_ref()?;
-            let a = Affine::placement(&p.transform).then(Affine::scale(scale));
-            Some((format!("{}#{}", p.part_id, p.copy_index), artwork, a))
+            Some(PlacedArtwork {
+                id: format!("{}#{}", p.part_id, p.copy_index),
+                artwork: curves.get(&p.part_id)?.artwork.as_ref()?,
+                to_sheet: Affine::placement(&p.transform).then(Affine::scale(scale)),
+            })
         })
         .collect()
 }
@@ -372,7 +382,7 @@ pub fn svg_with_review_paths(
     let artwork = placed_artwork(job, layout, sheet_id, curves);
     let artwork_by_id: HashMap<&str, &Artwork> = artwork
         .iter()
-        .map(|(id, art, _)| (id.as_str(), *art))
+        .map(|placed| (placed.id.as_str(), placed.artwork))
         .collect();
     let flip = Affine {
         m: [[1.0, 0.0], [0.0, -1.0]],
@@ -401,10 +411,18 @@ pub fn svg_with_review_paths(
     // Marks come before the cuts, for lasers that run in document order, and
     // stay off the CUT layer, so that importing this file again selects only
     // the cutting paths.
-    if artwork.iter().any(|(_, art, _)| !art.marks.is_empty()) {
+    if artwork
+        .iter()
+        .any(|placed| !placed.artwork.marks.is_empty())
+    {
         out.push_str("<g id=\"MARKS\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\">\n");
-        for (id, art, a) in &artwork {
-            let to_svg = a.then(flip);
+        for PlacedArtwork {
+            id,
+            artwork: art,
+            to_sheet,
+        } in &artwork
+        {
+            let to_svg = to_sheet.then(flip);
             for (index, mark) in art.marks.iter().enumerate() {
                 svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &to_svg)?;
             }

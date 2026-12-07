@@ -232,19 +232,20 @@ selects only `CUT`.
   A cut contour's own fill is not a mark (SVG fills every outline drawn without
   `fill="none"`): draw engraves as elements of their own.
 - A mark belongs to the smallest part whose material holds all of it: inside
-  the outline and outside its holes, to within twice the import tolerance, so
-  lines may run edge to edge but not past an edge, across a hole or notch, or
-  over two parts. A fill is tested by the area it covers (every sub-path
+  the outline and outside its holes, to within 0.1 mm (about a laser's kerf,
+  or twice the import tolerance if larger), so lines may run edge to edge and
+  engraves may follow or bleed just past a curved edge, but not run past an
+  edge, across a hole or notch, or over two parts. A fill is tested by the area it covers (every sub-path
   closed, by its fill rule), so an engrave may surround a hole but not cover
   it. Marks on no single part are left out whole (they are not clipped, and
-  `clip-path` is ignored), with a warning per colour; so are marks whose
-  geometry cannot be read.
+  `clip-path` is ignored), with a count of mark paths per colour; so are marks
+  whose geometry cannot be read.
 - Each sub-path of a stroke is a mark of its own; a fill's sub-paths stay
   together and keep their `fill-rule`. An element both filled and stroked gives
   both. Transparent paints (`none`, `transparent`, zero alpha), zero
   opacities, zero stroke widths, strokes with no length and fills that cover
   no area (SVG's default fill on a line) make no marks. Stock outlines (the
-  SHEET layer), elements on bend, extent or construction layers, hidden
+  SHEET layer, or the chosen sheet layers), elements on bend, extent or construction layers, hidden
   elements, images and text are never marks: convert text to paths.
 - A part with marks cannot be mirrored: its scores and engraves would end up on
   the back face.
@@ -255,8 +256,8 @@ selects only `CUT`.
 - With lead-ins or common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON`
   (`#0000ff`) groups are added beside the coloured contours: choose source
   colours that differ from them, or the laser merges those steps. Importing
-  such a sheet again with `keep_artwork` makes its `COMMON` and `LEADIN`
-  paths marks.
+  such a sheet again with `keep_artwork` makes its `COMMON` paths marks of one
+  of the parts that share them; lead-ins lie off the parts and are left out.
 
 ## Export colours and LightBurn
 
