@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result, ensure};
 use nestbolt_validator::job::{Job, Layout};
 
-use crate::artwork::{Artwork, Mark, Paint};
+use crate::artwork::{Artwork, FillRule, Mark, Paint, svg_color};
 use crate::curves::{Affine, Contour, Segment};
 
 /// Exact outlines of one part type: an outer contour and its holes, with the
@@ -200,14 +200,14 @@ pub(crate) fn placed(
     Ok((out, stock.width * scale, stock.height * scale))
 }
 
-/// The artwork of each placement on a sheet, in sheet coordinates (Y up),
-/// keyed like the placements of [`placed`].
-fn placed_artwork(
+/// The artwork of each placement on a sheet, with the placement's map to
+/// sheet coordinates (Y up), keyed like the placements of [`placed`].
+fn placed_artwork<'a>(
     job: &Job,
     layout: &Layout,
     sheet_id: &str,
-    curves: &HashMap<String, Outline>,
-) -> HashMap<String, Artwork> {
+    curves: &'a HashMap<String, Outline>,
+) -> HashMap<String, (&'a Artwork, Affine)> {
     let scale = job.units.to_mm();
     layout
         .placements
@@ -216,60 +216,43 @@ fn placed_artwork(
         .filter_map(|p| {
             let artwork = curves.get(&p.part_id)?.artwork.as_ref()?;
             let a = Affine::placement(&p.transform).then(Affine::scale(scale));
-            let placed = Artwork {
-                outer_color: artwork.outer_color.clone(),
-                hole_colors: artwork.hole_colors.clone(),
-                marks: artwork.marks.iter().map(|m| m.transformed(&a)).collect(),
-            };
-            Some((format!("{}#{}", p.part_id, p.copy_index), placed))
+            Some((format!("{}#{}", p.part_id, p.copy_index), (artwork, a)))
         })
         .collect()
 }
 
-/// An SVG paint for a source colour; DXF colour numbers have none.
-fn svg_color(color: &str) -> Option<&str> {
-    color.starts_with('#').then_some(color)
-}
-
-/// One SVG path element; `color` overrides the group's stroke.
-fn svg_element(out: &mut String, id: &str, stroke: Option<&str>, d: &str) -> Result<()> {
-    match stroke {
-        Some(color) => writeln!(
-            out,
-            r#"<path id="{}" stroke="{color}" d="{}"/>"#,
-            xml_escape(id),
-            d.trim_end()
-        )?,
-        None => writeln!(
-            out,
-            r#"<path id="{}" d="{}"/>"#,
-            xml_escape(id),
-            d.trim_end()
-        )?,
-    }
+/// One stroked SVG path element; `color` overrides the group's stroke.
+fn svg_stroke(out: &mut String, id: &str, color: Option<String>, d: &str) -> Result<()> {
+    let stroke = color.map_or_else(String::new, |c| format!(r#" stroke="{c}""#));
+    writeln!(
+        out,
+        r#"<path id="{}"{stroke} d="{}"/>"#,
+        xml_escape(id),
+        d.trim_end()
+    )?;
     Ok(())
 }
 
-/// A mark's sub-paths, flipped to SVG's Y axis, as one path element.
-fn svg_mark(out: &mut String, id: &str, mark: &Mark, flip: &Affine) -> Result<()> {
+/// A mark's sub-paths, mapped by `a` (placement and Y flip), as one path element.
+fn svg_mark(out: &mut String, id: &str, mark: &Mark, a: &Affine) -> Result<()> {
     let mut d = String::new();
     for path in &mark.paths {
-        let end = path.segments.last().map_or(path.start, Segment::end);
-        svg_path(
-            &path.transformed(flip),
-            &mut d,
-            same_as_written(path.start, end),
-        );
+        svg_path(&path.path.transformed(a), &mut d, path.closed);
     }
-    match (mark.paint, svg_color(&mark.color)) {
-        (Paint::Fill, color) => writeln!(
+    let color = svg_color(&mark.color);
+    match mark.paint {
+        Paint::Fill(rule) => writeln!(
             out,
-            r#"<path id="{}" fill="{}" stroke="none" fill-rule="evenodd" d="{}"/>"#,
+            r#"<path id="{}" fill="{}" stroke="none" fill-rule="{}" d="{}"/>"#,
             xml_escape(id),
-            color.unwrap_or("#000000"),
+            color.as_deref().unwrap_or("#000000"),
+            match rule {
+                FillRule::NonZero => "nonzero",
+                FillRule::EvenOdd => "evenodd",
+            },
             d.trim_end()
         )?,
-        (Paint::Stroke, color) => svg_element(out, id, color, &d)?,
+        Paint::Stroke => svg_stroke(out, id, color, &d)?,
     }
     Ok(())
 }
@@ -420,22 +403,24 @@ pub fn svg_with_review_paths(
         if contours.is_empty() {
             continue;
         }
-        let art = artwork.get(&id);
-        // A part with artwork keeps its contours' source colours, unless
-        // review toolpaths replaced its contours.
-        if let Some(art) = art
-            && review.original_cuts.is_empty()
-            && contours.len() == 1 + art.hole_colors.len()
-        {
+        if let Some((art, _)) = artwork.get(&id) {
+            // Only LightBurn sources replace contours, and they have no artwork.
+            ensure!(
+                !review.original_cuts.contains_key(&id),
+                "{id}: artwork with replaced cutting paths"
+            );
+            ensure!(
+                contours.len() == 1 + art.hole_colors.len(),
+                "{id}: the artwork has {} hole colour(s) for {} hole(s); import the part again",
+                art.hole_colors.len(),
+                contours.len() - 1
+            );
             writeln!(out, r#"<g id="{}">"#, xml_escape(&id))?;
             let colors = std::iter::once(&art.outer_color).chain(&art.hole_colors);
             for (index, (c, color)) in contours.iter().zip(colors).enumerate() {
                 let mut d = String::new();
                 svg_path(&c.transformed(&flip), &mut d, true);
-                svg_element(&mut out, &format!("{id}-cut-{index}"), svg_color(color), &d)?;
-            }
-            for (index, mark) in art.marks.iter().enumerate() {
-                svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &flip)?;
+                svg_stroke(&mut out, &format!("{id}-cut-{index}"), svg_color(color), &d)?;
             }
             out.push_str("</g>\n");
             continue;
@@ -454,11 +439,25 @@ pub fn svg_with_review_paths(
             xml_escape(&id),
             d.trim_end()
         )?;
-        for (index, mark) in art.iter().flat_map(|a| a.marks.iter().enumerate()) {
-            svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &flip)?;
-        }
     }
     out.push_str("</g>\n");
+    // Marks stay off the CUT layer, so that importing this file again selects
+    // only the cutting paths.
+    let mut marked: Vec<_> = artwork
+        .iter()
+        .filter(|(_, (art, _))| !art.marks.is_empty())
+        .collect();
+    if !marked.is_empty() {
+        marked.sort_by(|a, b| a.0.cmp(b.0));
+        out.push_str("<g id=\"MARKS\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\">\n");
+        for (id, (art, a)) in marked {
+            let to_svg = a.then(flip);
+            for (index, mark) in art.marks.iter().enumerate() {
+                svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &to_svg)?;
+            }
+        }
+        out.push_str("</g>\n");
+    }
     for (layer, paths) in [
         (Layer::Common, &review.common),
         (Layer::Leadin, &review.leadin),

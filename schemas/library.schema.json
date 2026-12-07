@@ -2,7 +2,7 @@
   "$defs": {
     "Artwork": {
       "additionalProperties": false,
-      "description": "Source colours of a part's cut contours, and the marks inside its outline.",
+      "description": "Source colours of a part's cut contours, and the marks on its material.",
       "properties": {
         "hole_colors": {
           "description": "Colour of each hole, in the order of the part's holes.",
@@ -130,6 +130,14 @@
         "report"
       ],
       "type": "object"
+    },
+    "FillRule": {
+      "description": "Which areas a fill covers where its sub-paths overlap.",
+      "enum": [
+        "non_zero",
+        "even_odd"
+      ],
+      "type": "string"
     },
     "Gap": {
       "properties": {
@@ -495,7 +503,7 @@
           "type": "object"
         },
         {
-          "description": "Unselected elements kept as artwork that lie inside no part's outline.",
+          "description": "Unselected elements kept as artwork that lie on no single part's material.",
           "properties": {
             "color": {
               "type": "string"
@@ -774,7 +782,7 @@
     },
     "Mark": {
       "additionalProperties": false,
-      "description": "One source element that is not a cut contour of the part.",
+      "description": "One source element, in one paint, that is not a cut contour of the part.",
       "properties": {
         "color": {
           "description": "Source colour: `#rrggbb`, or `aci:<n>` from a DXF.",
@@ -784,9 +792,9 @@
           "$ref": "#/$defs/Paint"
         },
         "paths": {
-          "description": "Sub-paths in the part's coordinates. A sub-path that ends away from its\nstart is open.",
+          "description": "Sub-paths in the part's coordinates.",
           "items": {
-            "$ref": "#/$defs/Contour"
+            "$ref": "#/$defs/Subpath"
           },
           "type": "array"
         }
@@ -851,9 +859,17 @@
           "type": "string"
         },
         {
-          "const": "fill",
-          "description": "The area inside the path (engrave), even-odd.",
-          "type": "string"
+          "additionalProperties": false,
+          "description": "The area inside the path (engrave).",
+          "properties": {
+            "fill": {
+              "$ref": "#/$defs/FillRule"
+            }
+          },
+          "required": [
+            "fill"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -1099,6 +1115,24 @@
         "ignored_layer"
       ],
       "type": "string"
+    },
+    "Subpath": {
+      "additionalProperties": false,
+      "description": "One sub-path of a mark.",
+      "properties": {
+        "closed": {
+          "description": "Whether the path ends where it starts.",
+          "type": "boolean"
+        },
+        "path": {
+          "$ref": "#/$defs/Contour"
+        }
+      },
+      "required": [
+        "path",
+        "closed"
+      ],
+      "type": "object"
     },
     "UnitReport": {
       "properties": {

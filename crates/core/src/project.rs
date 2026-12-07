@@ -140,6 +140,7 @@ impl Library {
                         layers: Some(layers),
                         colors: None,
                         sheet_layers: None,
+                        keep_artwork: false,
                         ..options.clone()
                     };
                     match SheetImport::read(name, text, &selected) {

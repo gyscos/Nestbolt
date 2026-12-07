@@ -198,23 +198,6 @@ when present, otherwise fill colour. Presentation attributes, inline styles and
 simple tag/class/ID stylesheet rules are supported, including inheritance through
 groups and `<use>`. More complex CSS selectors require a plain SVG export with
 presentation attributes; the importer reports this fix instead of guessing.
-
-## Colours, scores and engraves
-
-By default only the selected cut contours are imported, and SVG exports write
-every part as one black path in the `CUT` group. With `keep_artwork`
-(`--keep-artwork` on the CLI, `keep_artwork: true` in MCP), each part also keeps
-the colour of its outer contour and of each hole, and every unselected element
-with geometry becomes a mark of the smallest part whose outline holds its first
-point: open score lines, engraved fills, other colours. SVG exports then write
-each part as a group, with its contours in their source colours and its marks
-moved with the part, so a laser that runs one step per colour (such as a
-Glowforge, which reads SVG only) gets a file it can cut without editing.
-Select the cut colours explicitly (`--colors '#00a000,#ff0000'`) so that open
-score lines are marks rather than open cut contours. Marks inside no part are
-left out with a warning per colour. Text is still left out: convert it to paths.
-When common-line or lead-in toolpaths replace a part's contours, the contours
-keep the `CUT` colour and only the marks are added. DXF exports are unchanged.
 Ordinary SVG DOCTYPE declarations are accepted without fetching external resources.
 Text and images require conversion to paths if they are to be cut.
 
@@ -229,6 +212,32 @@ The browser can expand its import messages to show every warning. Its worker
 uses the same native import options and report model. The existing WebAssembly
 `import_files` entry point remains available; new integrations can pass JSON
 options to `import_files_with_options`.
+
+## Colours, scores and engraves
+
+By default only the selected cut contours are imported, and SVG exports write
+every part as one black path in the `CUT` group. With `keep_artwork`
+(`--keep-artwork` on the CLI, `keep_artwork: true` in MCP), each part also keeps
+the colour of its outer contour and of each hole, and every unselected element
+with geometry becomes a mark of the smallest part whose material holds all of
+it (inside the outline and outside its holes, to within twice the import
+tolerance, so lines may run edge to edge): open score lines, engraved fills,
+other colours. An element both filled and stroked gives two marks, and fills
+keep their `fill-rule`. SVG exports then write each part's contours in their
+source colours in the `CUT` group, and the marks, moved with each part, in a
+`MARKS` group, so a laser that runs one step per colour (such as a Glowforge,
+which reads SVG only) gets a file it can cut without editing; importing that
+file again still selects only `CUT`.
+
+Select the cut colours explicitly (`--colors '#00a000,#ff0000'`) so that open
+score lines are marks rather than open cut contours. Marks that lie on no
+single part (off the edge, across two parts, inside a hole) are left out with a
+warning per colour. Text is still left out: convert it to paths. DXF colour
+numbers 1 to 9 are written as their standard RGB colours; other DXF colour
+numbers keep the group's colour. DXF exports are unchanged. With lead-ins or
+common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON` (`#0000ff`) groups are
+added beside the coloured contours: choose source colours that differ from
+them, or the laser merges those steps.
 
 ## Export colours and LightBurn
 

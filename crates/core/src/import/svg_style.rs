@@ -4,13 +4,14 @@ use anyhow::{Result, ensure};
 use roxmltree::{Document, Node};
 
 use super::selection::{color_key, cut_name, ignored_layer};
-use crate::artwork::Paint;
+use crate::artwork::{FillRule, Paint};
 
 #[derive(Clone)]
 pub(super) struct Style {
     pub layer: String,
     stroke: String,
     fill: String,
+    fill_rule: String,
     current_color: String,
     pub hidden: bool,
 }
@@ -21,6 +22,7 @@ impl Default for Style {
             layer: "0".into(),
             stroke: "none".into(),
             fill: "black".into(),
+            fill_rule: "nonzero".into(),
             current_color: "black".into(),
             hidden: false,
         }
@@ -112,6 +114,7 @@ impl Style {
         for key in [
             "stroke",
             "fill",
+            "fill-rule",
             "color",
             "display",
             "visibility",
@@ -144,6 +147,7 @@ impl Style {
         for (key, dest) in [
             ("stroke", &mut next.stroke),
             ("fill", &mut next.fill),
+            ("fill-rule", &mut next.fill_rule),
             ("color", &mut next.current_color),
         ] {
             if let Some(value) = values.get(key).filter(|v| v.as_str() != "inherit") {
@@ -161,21 +165,35 @@ impl Style {
         next
     }
 
-    /// A stroke when there is one: the paint [`Style::color`] reports.
-    pub fn paint(&self) -> Paint {
-        if self.stroke != "none" {
-            Paint::Stroke
+    /// Each paint the element is drawn with, and its colour: a stroke, a
+    /// fill, both or none.
+    pub fn paints(&self) -> Vec<(Paint, String)> {
+        let rule = if self.fill_rule == "evenodd" {
+            FillRule::EvenOdd
         } else {
-            Paint::Fill
-        }
+            FillRule::NonZero
+        };
+        [
+            (Paint::Stroke, &self.stroke),
+            (Paint::Fill(rule), &self.fill),
+        ]
+        .into_iter()
+        .filter(|(_, paint)| paint.as_str() != "none")
+        .map(|(kind, paint)| (kind, self.resolve(paint)))
+        .collect()
     }
 
+    /// The stroke colour when there is a stroke, otherwise the fill colour.
     pub fn color(&self) -> String {
         let paint = if self.stroke != "none" {
             &self.stroke
         } else {
             &self.fill
         };
+        self.resolve(paint)
+    }
+
+    fn resolve(&self, paint: &str) -> String {
         color_key(if paint == "currentColor" {
             &self.current_color
         } else {
