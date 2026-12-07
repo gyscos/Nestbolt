@@ -31,6 +31,8 @@ impl SheetImport {
     /// in the stock. Plain remnant files retain normal outline selection.
     pub fn read(name: &str, text: &str, options: &ImportOptions) -> Result<Self> {
         let mut options = options.clone();
+        // Stock outlines carry no artwork.
+        options.keep_artwork = false;
         if options.layers.is_none() && options.colors.is_none() {
             let report = if name.to_ascii_lowercase().ends_with(".svg") {
                 crate::import::inspect_svg(text, &options)

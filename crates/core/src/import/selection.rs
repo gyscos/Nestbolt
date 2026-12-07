@@ -209,7 +209,7 @@ impl Drawing {
             {
                 match e.pieces {
                     Ok(entity_pieces) => {
-                        marks.extend(entity_marks(entity_pieces, e.paints, options))
+                        marks.extend(entity_marks(entity_pieces, e.paints, options.tolerance))
                     }
                     Err(_) => unreadable += 1,
                 }
@@ -278,13 +278,9 @@ impl Drawing {
             vec![]
         } else {
             let mut parts = assemble(pieces, options, &mut warnings, &mut report)?;
-            attach_marks(
-                &mut parts,
-                marks,
-                options.tolerance,
-                unreadable,
-                &mut warnings,
-            );
+            let mut left_out = attach_marks(&mut parts, marks, options.tolerance);
+            left_out.unreadable += unreadable;
+            left_out.warn(&mut warnings);
             parts
         };
         report.entries = warnings.entries;
@@ -308,8 +304,8 @@ impl Drawing {
 /// SHEET when none are given. Its elements are never marks.
 fn sheet_layer(options: &Options, layer: &str) -> bool {
     match &options.sheet_layers {
-        Some(layers) => layers.iter().any(|l| l.eq_ignore_ascii_case(layer)),
-        None => layer.eq_ignore_ascii_case("SHEET"),
+        Some(layers) if !layers.is_empty() => layers.iter().any(|l| l.eq_ignore_ascii_case(layer)),
+        _ => layer.eq_ignore_ascii_case("SHEET"),
     }
 }
 
@@ -317,7 +313,7 @@ fn sheet_layer(options: &Options, layer: &str) -> bool {
 /// which lines may belong to different parts, and one per fill, whose
 /// sub-paths combine by its fill rule. Fills that enclose no area (such as
 /// SVG's default black fill on an open line) are left out.
-fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, options: &Options) -> Vec<Mark> {
+fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, tolerance: f64) -> Vec<Mark> {
     let paths: Vec<Subpath> = pieces
         .into_iter()
         .filter(|p| !p.segments.is_empty())
@@ -337,7 +333,7 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, options: &Options) -> 
             Paint::Stroke => marks.extend(
                 paths
                     .iter()
-                    .filter(|path| path.path.length() > options.tolerance)
+                    .filter(|path| path.path.length() > tolerance)
                     .map(|path| Mark {
                         color: color.clone(),
                         paint,
@@ -347,10 +343,10 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, options: &Options) -> 
             Paint::Fill(_) => {
                 let area: f64 = paths
                     .iter()
-                    .filter_map(|p| p.points(options.tolerance).ok())
+                    .filter_map(|p| p.points(tolerance).ok())
                     .map(|points| signed_area(&points).abs())
                     .sum();
-                if area > options.tolerance * options.tolerance {
+                if area > tolerance * tolerance {
                     marks.push(Mark {
                         color,
                         paint,
@@ -366,14 +362,9 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, options: &Options) -> 
 /// Give each mark to the smallest part whose material holds all of it (see
 /// [`Material::holds`]); report the marks that lie on no single part, per
 /// colour.
-fn attach_marks(
-    parts: &mut [ImportedPart],
-    marks: Vec<Mark>,
-    tolerance: f64,
-    mut unreadable: usize,
-    warnings: &mut Diagnostics,
-) {
-    let slack = 2.0 * tolerance;
+fn attach_marks(parts: &mut [ImportedPart], marks: Vec<Mark>, tolerance: f64) -> LeftOut {
+    let slack = (2.0 * tolerance).max(MARK_SLACK_MM);
+    let mut unreadable = 0;
     let mut materials: Vec<Option<Material>> = parts.iter().map(|_| None).collect();
     let mut outside = BTreeMap::<String, usize>::new();
     for mark in marks {
@@ -395,7 +386,7 @@ fn attach_marks(
             })
             .filter(|&i| {
                 materials[i]
-                    .get_or_insert_with(|| Material::new(&parts[i].polygon, slack))
+                    .get_or_insert_with(|| Material::new(&parts[i].polygon, slack, tolerance))
                     .holds(&mark, &lines, mark_bounds, slack)
             })
             .min_by(|&a, &b| parts[a].area.total_cmp(&parts[b].area));
@@ -404,24 +395,52 @@ fn attach_marks(
             None => *outside.entry(mark.color).or_default() += 1,
         }
     }
-    if unreadable > 0 {
-        warnings.push(
-            ImportEntry::UnreadableMarks { count: unreadable },
-            format!("left out {unreadable} unselected element(s) whose geometry could not be read"),
-        );
-    }
-    for (color, count) in outside {
-        warnings.push(
-            ImportEntry::MarksOutsideParts {
-                color: color.clone(),
-                count,
-            },
-            format!(
-                "left out {count} unselected element(s) of colour {color} that lie on no single part"
-            ),
-        );
+    LeftOut {
+        outside,
+        unreadable,
     }
 }
+
+/// The mark paths an import leaves out.
+struct LeftOut {
+    /// Per colour, the mark paths that lie on no single part.
+    outside: BTreeMap<String, usize>,
+    /// Mark paths whose geometry cannot be read.
+    unreadable: usize,
+}
+
+impl LeftOut {
+    fn warn(self, warnings: &mut Diagnostics) {
+        if self.unreadable > 0 {
+            warnings.push(
+                ImportEntry::UnreadableMarks {
+                    count: self.unreadable,
+                },
+                format!(
+                    "left out {} mark path(s) whose geometry could not be read",
+                    self.unreadable
+                ),
+            );
+        }
+        for (color, count) in self.outside {
+            warnings.push(
+                ImportEntry::MarksOutsideParts {
+                    color: color.clone(),
+                    count,
+                },
+                format!(
+                    "left out {count} mark path(s) of colour {color} that lie on no single part"
+                ),
+            );
+        }
+    }
+}
+
+/// How far past a part's material a mark may reach, at least, in mm: about a
+/// laser's kerf, which burns that strip along every cut away anyway. Marks
+/// drawn flush with a curved edge (a circle drawn as Béziers) or bleeding just
+/// past it stay with the part.
+const MARK_SLACK_MM: f64 = 0.1;
 
 /// The longest piece of a line, in nanometres, that Clipper2 may leave outside
 /// a boundary the line only touches.
@@ -438,10 +457,15 @@ pub(super) struct Painted {
 /// Clipper2 coordinates.
 struct Material {
     grown: clipper2_rust::Paths64,
+    /// The largest area of a fill outside the grown material that counts as
+    /// Clipper2 noise, in mm².
+    noise_mm2: f64,
 }
 
 impl Material {
-    fn new(polygon: &nestbolt_validator::Polygon, slack: f64) -> Self {
+    /// `tolerance` is the flattening tolerance: fills smaller than its square
+    /// are not marks, so no larger area may stray.
+    fn new(polygon: &nestbolt_validator::Polygon, slack: f64, tolerance: f64) -> Self {
         let rings: clipper2_rust::Paths64 = std::iter::once(&polygon.outer)
             .chain(&polygon.holes)
             .map(|r| to_path(r))
@@ -454,7 +478,10 @@ impl Material {
         );
         let mut grown = clipper2_rust::Paths64::new();
         engine.execute(slack * NM, &mut grown);
-        Self { grown }
+        Self {
+            grown,
+            noise_mm2: tolerance * tolerance,
+        }
     }
 
     /// Whether the mark stays on the material: inside the outer contour and
@@ -521,7 +548,7 @@ impl Material {
             .iter()
             .map(|ring| signed_area(&from_path(ring)).abs())
             .sum::<f64>()
-            > slack * slack;
+            > self.noise_mm2;
         !stray_line && !stray_area
     }
 }

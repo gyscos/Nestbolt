@@ -122,8 +122,8 @@ fn marks_off_the_material_are_left_out() {
     let artwork = library.parts[0].artwork.as_ref().unwrap();
     assert_eq!(artwork.marks.len(), 5);
     for expected in [
-        "left out 3 unselected element(s) of colour #0000ff that lie on no single part",
-        "left out 1 unselected element(s) of colour #000000 that lie on no single part",
+        "left out 3 mark path(s) of colour #0000ff that lie on no single part",
+        "left out 1 mark path(s) of colour #000000 that lie on no single part",
     ] {
         assert!(
             has_warning(&library, expected),
@@ -131,6 +131,22 @@ fn marks_off_the_material_are_left_out() {
             library.warnings
         );
     }
+}
+
+#[test]
+fn marks_flush_with_a_curved_edge_are_kept() {
+    // A round part with a score and an engrave drawn on its own circle as four
+    // Béziers (which bulge past the true circle), and an engrave bleeding
+    // 0.05 mm past the edge.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="100mm" height="100mm" viewBox="0 0 100 100">
+<circle fill="none" stroke="#00a000" cx="50" cy="50" r="20"/>
+<path fill="none" stroke="#0000ff" d="M70,50 C70,61.0457 61.0457,70 50,70 C38.9543,70 30,61.0457 30,50 C30,38.9543 38.9543,30 50,30 C61.0457,30 70,38.9543 70,50 Z"/>
+<path fill="#000000" stroke="none" d="M70,50 C70,61.0457 61.0457,70 50,70 C38.9543,70 30,61.0457 30,50 C30,38.9543 38.9543,30 50,30 C61.0457,30 70,38.9543 70,50 Z"/>
+<circle fill="#000000" stroke="none" cx="50" cy="50" r="20.05"/>
+</svg>"##;
+    let library = import_with("disc.svg", svg, &["#00a000"], true);
+    let marks = &library.parts[0].artwork.as_ref().unwrap().marks;
+    assert_eq!(marks.len(), 3, "{:?}", library.warnings);
 }
 
 #[test]
@@ -146,7 +162,7 @@ fn a_line_across_a_notch_is_left_out() {
     assert_eq!(library.parts[0].artwork.as_ref().unwrap().marks.len(), 1);
     assert!(has_warning(
         &library,
-        "left out 1 unselected element(s) of colour #0000ff"
+        "left out 1 mark path(s) of colour #0000ff"
     ));
 }
 
@@ -195,7 +211,7 @@ fn a_fill_is_tested_by_the_area_it_covers() {
     assert_eq!(marks[5].paint, Paint::Fill(FillRule::EvenOdd));
     assert!(has_warning(
         &library,
-        "left out 2 unselected element(s) of colour #000000 that lie on no single part"
+        "left out 2 mark path(s) of colour #000000 that lie on no single part"
     ));
 }
 
