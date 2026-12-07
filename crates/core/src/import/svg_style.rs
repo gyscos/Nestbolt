@@ -199,7 +199,7 @@ impl Style {
             (Paint::Fill(rule), &self.fill, !zero(&self.fill_opacity)),
         ]
         .into_iter()
-        .filter(|(_, paint, drawn)| *drawn && !matches!(paint.as_str(), "none" | "transparent"))
+        .filter(|(_, paint, drawn)| *drawn && !invisible(paint))
         .map(|(kind, paint, _)| (kind, self.resolve(paint)))
         .collect()
     }
@@ -221,4 +221,25 @@ impl Style {
             paint
         })
     }
+}
+
+/// Whether a paint draws nothing: `none`, `transparent` or a colour with zero
+/// alpha, such as `rgba(0, 0, 0, 0)`.
+fn invisible(paint: &str) -> bool {
+    let paint = paint.trim().to_ascii_lowercase();
+    if paint == "none" || paint == "transparent" {
+        return true;
+    }
+    paint
+        .strip_suffix(')')
+        .and_then(|p| p.strip_prefix("rgba(").or_else(|| p.strip_prefix("hsla(")))
+        .and_then(|args| args.split([',', '/']).nth(3))
+        .and_then(|alpha| {
+            let alpha = alpha.trim();
+            match alpha.strip_suffix('%') {
+                Some(percent) => percent.trim().parse::<f64>().ok(),
+                None => alpha.parse::<f64>().ok(),
+            }
+        })
+        .is_some_and(|alpha| alpha <= 0.0)
 }

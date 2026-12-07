@@ -446,7 +446,7 @@ pub(super) fn to_path(ring: &[Point]) -> clipper2_rust::Path64 {
         .collect()
 }
 
-fn from_path(path: &clipper2_rust::Path64) -> Vec<Point> {
+pub(super) fn from_path(path: &clipper2_rust::Path64) -> Vec<Point> {
     path.iter()
         .map(|p| [p.x as f64 / NM, p.y as f64 / NM])
         .collect()

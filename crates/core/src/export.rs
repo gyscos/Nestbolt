@@ -398,6 +398,19 @@ pub fn svg_with_review_paths(
             num(height)
         )?;
     }
+    // Marks come before the cuts, for lasers that run in document order, and
+    // stay off the CUT layer, so that importing this file again selects only
+    // the cutting paths.
+    if artwork.iter().any(|(_, art, _)| !art.marks.is_empty()) {
+        out.push_str("<g id=\"MARKS\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\">\n");
+        for (id, art, a) in &artwork {
+            let to_svg = a.then(flip);
+            for (index, mark) in art.marks.iter().enumerate() {
+                svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &to_svg)?;
+            }
+        }
+        out.push_str("</g>\n");
+    }
     writeln!(
         out,
         r##"<g id="CUT" fill="none" stroke="#{:06x}" stroke-width="0.1">"##,
@@ -445,18 +458,6 @@ pub fn svg_with_review_paths(
         )?;
     }
     out.push_str("</g>\n");
-    // Marks stay off the CUT layer, so that importing this file again selects
-    // only the cutting paths.
-    if artwork.iter().any(|(_, art, _)| !art.marks.is_empty()) {
-        out.push_str("<g id=\"MARKS\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\">\n");
-        for (id, art, a) in &artwork {
-            let to_svg = a.then(flip);
-            for (index, mark) in art.marks.iter().enumerate() {
-                svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &to_svg)?;
-            }
-        }
-        out.push_str("</g>\n");
-    }
     for (layer, paths) in [
         (Layer::Common, &review.common),
         (Layer::Leadin, &review.leadin),
