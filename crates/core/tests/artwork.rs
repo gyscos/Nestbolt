@@ -10,13 +10,14 @@ use nestbolt_validator::{RigidTransform, Units};
 use serde_json::json;
 
 /// A 60 x 40 mm plate: green outline, a red round hole and an orange square
-/// hole, a blue score line, a black engraved frame (even-odd) and a filled and
-/// stroked badge.
+/// hole, a blue score line and arc, a black engraved frame (even-odd) and a
+/// filled and stroked badge.
 const PLATE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
 <path fill="none" stroke="#00a000" d="M0,0H60V40H0Z"/>
 <circle fill="none" stroke="#ff0000" cx="15" cy="20" r="5"/>
 <path fill="none" stroke="#ff8000" d="M35,15H50V25H35Z"/>
 <path fill="none" stroke="#0000ff" d="M5,35H55"/>
+<path fill="none" stroke="#0000ff" d="M20,32 A4,4 0 0 1 28,32"/>
 <path fill="#000000" fill-rule="evenodd" stroke="none" d="M40,3H55V10H40Z M43,5H52V8H43Z"/>
 <path fill="#000000" stroke="#333333" d="M5,3H12V8H5Z"/>
 </svg>"##;
@@ -24,18 +25,30 @@ const PLATE: &str = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" hei
 const CUT_COLORS: [&str; 3] = ["#00a000", "#ff0000", "#ff8000"];
 const SHEET_HEIGHT_MM: f64 = 200.0;
 
-fn import(svg: &str, keep_artwork: bool) -> Library {
+fn import_with(name: &str, svg: &str, colors: &[&str], keep_artwork: bool) -> Library {
     let options = Options {
-        colors: Some(CUT_COLORS.map(String::from).to_vec()),
+        colors: Some(colors.iter().map(|c| c.to_string()).collect()),
         keep_artwork,
         ..Options::default()
     };
-    Library::import(&[("plate.svg".into(), svg.into())], &options).unwrap()
+    Library::import(&[(name.into(), svg.into())], &options).unwrap()
+}
+
+fn import_named(name: &str, svg: &str, keep_artwork: bool) -> Library {
+    import_with(name, svg, &CUT_COLORS, keep_artwork)
+}
+
+fn import(svg: &str, keep_artwork: bool) -> Library {
+    import_named("plate.svg", svg, keep_artwork)
 }
 
 /// The plate with extra elements before its closing tag.
 fn plate_with(extra: &str) -> String {
     PLATE.replace("</svg>", &format!("{extra}\n</svg>"))
+}
+
+fn has_warning(library: &Library, text: &str) -> bool {
+    library.warnings.iter().any(|w| w.contains(text))
 }
 
 #[test]
@@ -63,26 +76,26 @@ fn artwork_records_each_contour_colour_and_mark() {
         marks,
         [
             ("#0000ff", Paint::Stroke, 1),
+            ("#0000ff", Paint::Stroke, 1),
             ("#000000", Paint::Fill(FillRule::EvenOdd), 2),
             ("#333333", Paint::Stroke, 1),
             ("#000000", Paint::Fill(FillRule::NonZero), 1),
         ]
     );
-    let score = &artwork.marks[0].paths[0];
-    assert!(!score.closed);
-    assert!(artwork.marks[1].paths.iter().all(|p| p.closed));
+    assert!(!artwork.marks[0].paths[0].closed);
+    assert!(artwork.marks[2].paths.iter().all(|p| p.closed));
     // The cut selection still reports what it left out of the cuts.
-    assert!(
-        library
-            .warnings
-            .iter()
-            .any(|w| w.contains("colour #0000ff: excluded by cut selection"))
-    );
+    assert!(has_warning(
+        &library,
+        "colour #0000ff: excluded by cut selection"
+    ));
+    assert!(!has_warning(&library, "lie on no single part"));
 }
 
 #[test]
 fn lines_from_edge_to_edge_are_kept() {
-    // Fold lines starting on each of the four edges.
+    // Fold lines starting on each of the four edges, in one path: each
+    // sub-path is its own mark.
     let library = import(
         &plate_with(
             r##"<path fill="none" stroke="#0000ff" d="M0,30H60 M60,32H0 M28,0V40 M30,40V0"/>"##,
@@ -90,33 +103,113 @@ fn lines_from_edge_to_edge_are_kept() {
         true,
     );
     let artwork = library.parts[0].artwork.as_ref().unwrap();
-    assert_eq!(artwork.marks.len(), 5, "{:?}", library.warnings);
-    assert_eq!(artwork.marks[4].paths.len(), 4);
+    assert_eq!(artwork.marks.len(), 9, "{:?}", library.warnings);
 }
 
 #[test]
 fn marks_off_the_material_are_left_out() {
+    // A line running off the plate, one beside it, one across the round hole,
+    // and an engrave in the round hole.
     let library = import(
         &plate_with(
             r##"<path fill="none" stroke="#0000ff" d="M5,20H95"/>
 <path fill="none" stroke="#0000ff" d="M70,10V40"/>
+<path fill="none" stroke="#0000ff" d="M5,20H30"/>
 <path fill="#000000" stroke="none" d="M13,18H17V22H13Z"/>"##,
         ),
         true,
     );
-    // A line running off the plate, one beside it and an engrave in a hole.
     let artwork = library.parts[0].artwork.as_ref().unwrap();
-    assert_eq!(artwork.marks.len(), 4);
+    assert_eq!(artwork.marks.len(), 5);
     for expected in [
-        "left out 2 unselected element(s) of colour #0000ff that lie on no single part",
+        "left out 3 unselected element(s) of colour #0000ff that lie on no single part",
         "left out 1 unselected element(s) of colour #000000 that lie on no single part",
     ] {
         assert!(
-            library.warnings.iter().any(|w| w.contains(expected)),
+            has_warning(&library, expected),
             "{expected}: {:?}",
             library.warnings
         );
     }
+}
+
+#[test]
+fn a_line_across_a_notch_is_left_out() {
+    // An L-shaped part; the line's ends are on it, but it cuts the corner of
+    // the notch.
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+<path fill="none" stroke="#00a000" d="M0,0H60V20H30V40H0Z"/>
+<path fill="none" stroke="#0000ff" d="M55,15L5,35"/>
+<path fill="none" stroke="#0000ff" d="M55,5L5,15"/>
+</svg>"##;
+    let library = import_with("l.svg", svg, &["#00a000"], true);
+    assert_eq!(library.parts[0].artwork.as_ref().unwrap().marks.len(), 1);
+    assert!(has_warning(
+        &library,
+        "left out 1 unselected element(s) of colour #0000ff"
+    ));
+}
+
+#[test]
+fn invisible_paints_make_no_marks() {
+    // A transparent fill, a zero-opacity fill, a zero-width stroke, and a
+    // line with SVG's default black fill, which covers no area.
+    let library = import(
+        &plate_with(
+            r##"<circle fill="transparent" stroke="#0000ff" cx="30" cy="20" r="2"/>
+<circle fill="#000000" fill-opacity="0" stroke="#0000ff" cx="25" cy="30" r="1"/>
+<path fill="none" stroke="#0000ff" stroke-width="0" d="M5,38H20"/>
+<line x1="22" y1="38" x2="30" y2="38" stroke="#0000ff"/>"##,
+        ),
+        true,
+    );
+    let marks = &library.parts[0].artwork.as_ref().unwrap().marks;
+    let added: Vec<_> = marks[5..]
+        .iter()
+        .map(|m| (m.color.as_str(), m.paint))
+        .collect();
+    assert_eq!(added, [("#0000ff", Paint::Stroke); 3]);
+}
+
+#[test]
+fn a_filled_cut_engraves_its_area() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
+<path fill="#000000" stroke="#00a000" d="M0,0H40V20H0Z"/>
+</svg>"##;
+    let library = import_with("badge.svg", svg, &["#00a000"], true);
+    let artwork = library.parts[0].artwork.as_ref().unwrap();
+    assert_eq!(artwork.outer_color, "#00a000");
+    assert_eq!(artwork.marks.len(), 1);
+    assert_eq!(artwork.marks[0].paint, Paint::Fill(FillRule::NonZero));
+}
+
+#[test]
+fn stock_outlines_are_not_marks() {
+    let library = import(
+        &plate_with(
+            r##"<g id="SHEET"><path fill="none" stroke="#b0b0b0" d="M-5,-5H70V50H-5Z"/></g>"##,
+        ),
+        true,
+    );
+    assert!(
+        !has_warning(&library, "lie on no single part"),
+        "{:?}",
+        library.warnings
+    );
+}
+
+#[test]
+fn keep_artwork_without_a_cut_selection_warns() {
+    let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
+<path fill="none" stroke="#00a000" d="M0,0H40V20H0Z"/>
+<path fill="#000000" stroke="none" d="M5,5H10V10H5Z"/>
+</svg>"##;
+    let options = Options {
+        keep_artwork: true,
+        ..Options::default()
+    };
+    let library = Library::import(&[("plain.svg".into(), svg.into())], &options).unwrap();
+    assert!(has_warning(&library, "keep_artwork kept no marks"));
 }
 
 #[test]
@@ -136,43 +229,43 @@ fn dxf_colour_numbers_map_to_their_standard_colours() {
     assert_eq!(svg_color("#12\" onload=\"x"), None);
 }
 
-/// Two copies of the plate: a quarter turn, and a half turn mirrored.
-fn layout(library: &Library) -> (Request, Layout) {
-    let part = &library.parts[0];
-    let request: Request = serde_json::from_value(json!({
-        "parts": [{"id": part.id, "quantity": 2, "allow_mirror": true}],
+fn request(library: &Library, allow_mirror: bool) -> Request {
+    serde_json::from_value(json!({
+        "parts": [{"id": library.parts[0].id, "quantity": 2, "allow_mirror": allow_mirror}],
         "sheets": [{"width_mm": 300, "height_mm": SHEET_HEIGHT_MM}],
         "spacing_mm": 0, "edge_spacing_mm": 0
     }))
-    .unwrap();
-    let placements = [
-        (90.0_f64, false, [20.0, 20.0]),
-        (180.0, true, [150.0, 20.0]),
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(copy, (degrees, mirrored, corner))| {
-        let turned = RigidTransform {
-            translation: [0.0, 0.0],
-            rotation_radians: degrees.to_radians(),
-            mirrored,
-        };
-        let [x0, y0, x1, y1] = part.bounds_mm;
-        let a = Affine::placement(&turned);
-        let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(|p| a.apply(p));
-        let low = |axis: usize| corners.iter().map(|p| p[axis]).fold(f64::MAX, f64::min);
-        Placement {
-            part_id: part.id.clone(),
-            copy_index: copy as u32,
-            sheet_id: "sheet-0".into(),
-            transform: RigidTransform {
-                translation: [corner[0] - low(0), corner[1] - low(1)],
-                ..turned
-            },
-        }
-    })
-    .collect();
-    let layout = Layout {
+    .unwrap()
+}
+
+/// Two copies of the plate, a quarter turn and a half turn.
+fn layout(library: &Library) -> Layout {
+    let part = &library.parts[0];
+    let placements = [(90.0_f64, [20.0, 20.0]), (180.0, [150.0, 20.0])]
+        .into_iter()
+        .enumerate()
+        .map(|(copy, (degrees, corner))| {
+            let turned = RigidTransform {
+                translation: [0.0, 0.0],
+                rotation_radians: degrees.to_radians(),
+                mirrored: false,
+            };
+            let [x0, y0, x1, y1] = part.bounds_mm;
+            let a = Affine::placement(&turned);
+            let corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]].map(|p| a.apply(p));
+            let low = |axis: usize| corners.iter().map(|p| p[axis]).fold(f64::MAX, f64::min);
+            Placement {
+                part_id: part.id.clone(),
+                copy_index: copy as u32,
+                sheet_id: "sheet-0".into(),
+                transform: RigidTransform {
+                    translation: [corner[0] - low(0), corner[1] - low(1)],
+                    ..turned
+                },
+            }
+        })
+        .collect();
+    Layout {
         version: 1,
         units: Units::Mm,
         sheets: vec![Sheet {
@@ -180,13 +273,17 @@ fn layout(library: &Library) -> (Request, Layout) {
             stock_id: "sheet-type-1".into(),
         }],
         placements,
-    };
-    (request, layout)
+    }
 }
 
 fn export(library: &Library) -> anyhow::Result<String> {
-    let (request, layout) = layout(library);
-    library.export_sheet(&request, &layout, "sheet-0", "svg", Some(false))
+    library.export_sheet(
+        &request(library, false),
+        &layout(library),
+        "sheet-0",
+        "svg",
+        Some(false),
+    )
 }
 
 fn element<'a>(xml: &'a roxmltree::Document, id: &str) -> roxmltree::Node<'a, 'a> {
@@ -195,8 +292,9 @@ fn element<'a>(xml: &'a roxmltree::Document, id: &str) -> roxmltree::Node<'a, 'a
         .unwrap_or_else(|| panic!("no element {id}"))
 }
 
-/// Every end point of a path of lines, and whether each sub-path is closed.
-fn line_points(d: &str) -> (Vec<Point>, Vec<bool>) {
+/// Every end point of a path of lines and arcs, and whether each sub-path is
+/// closed.
+fn end_points(d: &str) -> (Vec<Point>, Vec<bool>) {
     let (mut points, mut closed) = (vec![], vec![]);
     for segment in svgtypes::PathParser::from(d) {
         match segment.unwrap() {
@@ -204,7 +302,8 @@ fn line_points(d: &str) -> (Vec<Point>, Vec<bool>) {
                 points.push([x, y]);
                 closed.push(false);
             }
-            svgtypes::PathSegment::LineTo { x, y, .. } => points.push([x, y]),
+            svgtypes::PathSegment::LineTo { x, y, .. }
+            | svgtypes::PathSegment::EllipticalArc { x, y, .. } => points.push([x, y]),
             svgtypes::PathSegment::ClosePath { .. } => *closed.last_mut().unwrap() = true,
             other => panic!("unexpected {other:?}"),
         }
@@ -213,21 +312,18 @@ fn line_points(d: &str) -> (Vec<Point>, Vec<bool>) {
 }
 
 #[test]
-fn exported_marks_follow_rotated_and_mirrored_placements() {
+fn exported_marks_follow_their_placements() {
     let library = import(PLATE, true);
     let text = export(&library).unwrap();
     let xml = roxmltree::Document::parse(&text).unwrap();
-    let (_, layout) = layout(&library);
     let artwork = library.parts[0].artwork.as_ref().unwrap();
-    for placement in &layout.placements {
+    for placement in &layout(&library).placements {
         let id = format!("{}#{}", placement.part_id, placement.copy_index);
-        let group = element(&xml, &id);
-        assert_eq!(group.parent().unwrap().attribute("id"), Some("CUT"));
         let strokes: Vec<_> = (0..3)
             .map(|i| {
-                element(&xml, &format!("{id}-cut-{i}"))
-                    .attribute("stroke")
-                    .unwrap()
+                let cut = element(&xml, &format!("{id}-cut-{i}"));
+                assert_eq!(cut.parent().unwrap().attribute("id"), Some("CUT"));
+                cut.attribute("stroke").unwrap()
             })
             .collect();
         let expected: Vec<_> = std::iter::once(artwork.outer_color.as_str())
@@ -238,7 +334,7 @@ fn exported_marks_follow_rotated_and_mirrored_placements() {
         for (index, mark) in artwork.marks.iter().enumerate() {
             let node = element(&xml, &format!("{id}-mark-{index}"));
             assert_eq!(node.parent().unwrap().attribute("id"), Some("MARKS"));
-            let (points, closed) = line_points(node.attribute("d").unwrap());
+            let (points, closed) = end_points(node.attribute("d").unwrap());
             let expected: Vec<Point> = mark
                 .paths
                 .iter()
@@ -262,21 +358,39 @@ fn exported_marks_follow_rotated_and_mirrored_placements() {
             let want_closed: Vec<_> = mark.paths.iter().map(|p| p.closed).collect();
             assert_eq!(closed, want_closed, "{id} mark {index}");
         }
-        let frame = element(&xml, &format!("{id}-mark-1"));
+        let frame = element(&xml, &format!("{id}-mark-2"));
         assert_eq!(frame.attribute("fill"), Some("#000000"));
         assert_eq!(frame.attribute("fill-rule"), Some("evenodd"));
         assert_eq!(frame.attribute("stroke"), Some("none"));
-        let badge = element(&xml, &format!("{id}-mark-3"));
+        let badge = element(&xml, &format!("{id}-mark-4"));
         assert_eq!(badge.attribute("fill-rule"), Some("nonzero"));
     }
 }
 
 #[test]
+fn mirroring_a_part_with_marks_is_refused() {
+    let library = import(PLATE, true);
+    let error = library
+        .export_sheet(
+            &request(&library, true),
+            &layout(&library),
+            "sheet-0",
+            "svg",
+            Some(false),
+        )
+        .unwrap_err();
+    assert!(format!("{error:#}").contains("on the back face"));
+}
+
+#[test]
 fn an_exported_sheet_imports_again_as_its_cut_parts() {
-    let text = export(&import(PLATE, true)).unwrap();
-    let again = Library::import(&[("sheet-0.svg".into(), text)], &Options::default()).unwrap();
-    assert_eq!(again.parts.len(), 2, "{:?}", again.warnings);
-    assert!(again.parts.iter().all(|p| p.holes.len() == 2));
+    // A part id that reads as an ignored layer name must not hide the cuts.
+    for name in ["plate.svg", "bend-bracket.svg"] {
+        let text = export(&import_named(name, PLATE, true)).unwrap();
+        let again = Library::import(&[("sheet-0.svg".into(), text)], &Options::default()).unwrap();
+        assert_eq!(again.parts.len(), 2, "{name}: {:?}", again.warnings);
+        assert!(again.parts.iter().all(|p| p.holes.len() == 2));
+    }
 }
 
 #[test]

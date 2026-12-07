@@ -200,14 +200,14 @@ pub(crate) fn placed(
     Ok((out, stock.width * scale, stock.height * scale))
 }
 
-/// The artwork of each placement on a sheet, with the placement's map to
-/// sheet coordinates (Y up), keyed like the placements of [`placed`].
+/// The artwork of each placement on a sheet, in placement order, with the
+/// placement's id (as [`placed`] names it) and map to sheet coordinates (Y up).
 fn placed_artwork<'a>(
     job: &Job,
     layout: &Layout,
     sheet_id: &str,
     curves: &'a HashMap<String, Outline>,
-) -> HashMap<String, (&'a Artwork, Affine)> {
+) -> Vec<(String, &'a Artwork, Affine)> {
     let scale = job.units.to_mm();
     layout
         .placements
@@ -216,7 +216,7 @@ fn placed_artwork<'a>(
         .filter_map(|p| {
             let artwork = curves.get(&p.part_id)?.artwork.as_ref()?;
             let a = Affine::placement(&p.transform).then(Affine::scale(scale));
-            Some((format!("{}#{}", p.part_id, p.copy_index), (artwork, a)))
+            Some((format!("{}#{}", p.part_id, p.copy_index), artwork, a))
         })
         .collect()
 }
@@ -370,6 +370,10 @@ pub fn svg_with_review_paths(
 ) -> Result<String> {
     let (parts, width, height) = placed_with_review(job, layout, sheet_id, curves, review)?;
     let artwork = placed_artwork(job, layout, sheet_id, curves);
+    let artwork_by_id: HashMap<&str, &Artwork> = artwork
+        .iter()
+        .map(|(id, art, _)| (id.as_str(), *art))
+        .collect();
     let flip = Affine {
         m: [[1.0, 0.0], [0.0, -1.0]],
         t: [0.0, height],
@@ -403,7 +407,7 @@ pub fn svg_with_review_paths(
         if contours.is_empty() {
             continue;
         }
-        if let Some((art, _)) = artwork.get(&id) {
+        if let Some(art) = artwork_by_id.get(id.as_str()) {
             // Only LightBurn sources replace contours, and they have no artwork.
             ensure!(
                 !review.original_cuts.contains_key(&id),
@@ -415,14 +419,14 @@ pub fn svg_with_review_paths(
                 art.hole_colors.len(),
                 contours.len() - 1
             );
-            writeln!(out, r#"<g id="{}">"#, xml_escape(&id))?;
+            // No group per part: an importer reads a group's id as a layer
+            // name, and a part id such as `bend-bracket-1` names an ignored one.
             let colors = std::iter::once(&art.outer_color).chain(&art.hole_colors);
             for (index, (c, color)) in contours.iter().zip(colors).enumerate() {
                 let mut d = String::new();
                 svg_path(&c.transformed(&flip), &mut d, true);
                 svg_stroke(&mut out, &format!("{id}-cut-{index}"), svg_color(color), &d)?;
             }
-            out.push_str("</g>\n");
             continue;
         }
         let mut d = String::new();
@@ -443,14 +447,9 @@ pub fn svg_with_review_paths(
     out.push_str("</g>\n");
     // Marks stay off the CUT layer, so that importing this file again selects
     // only the cutting paths.
-    let mut marked: Vec<_> = artwork
-        .iter()
-        .filter(|(_, (art, _))| !art.marks.is_empty())
-        .collect();
-    if !marked.is_empty() {
-        marked.sort_by(|a, b| a.0.cmp(b.0));
+    if artwork.iter().any(|(_, art, _)| !art.marks.is_empty()) {
         out.push_str("<g id=\"MARKS\" fill=\"none\" stroke=\"#000000\" stroke-width=\"0.1\">\n");
-        for (id, (art, a)) in marked {
+        for (id, art, a) in &artwork {
             let to_svg = a.then(flip);
             for (index, mark) in art.marks.iter().enumerate() {
                 svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &to_svg)?;

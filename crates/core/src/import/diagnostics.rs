@@ -96,6 +96,8 @@ pub enum ImportEntry {
     UnitsMissing,
     PossibleInches,
     SvgSliceNotClipped,
+    /// `keep_artwork` with no layer or colour chosen: every contour is cut.
+    ArtworkWithoutSelection,
     /// Unselected elements kept as artwork that lie on no single part's material.
     MarksOutsideParts {
         color: String,

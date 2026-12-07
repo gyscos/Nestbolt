@@ -218,26 +218,35 @@ options to `import_files_with_options`.
 By default only the selected cut contours are imported, and SVG exports write
 every part as one black path in the `CUT` group. With `keep_artwork`
 (`--keep-artwork` on the CLI, `keep_artwork: true` in MCP), each part also keeps
-the colour of its outer contour and of each hole, and every unselected element
-with geometry becomes a mark of the smallest part whose material holds all of
-it (inside the outline and outside its holes, to within twice the import
-tolerance, so lines may run edge to edge): open score lines, engraved fills,
-other colours. An element both filled and stroked gives two marks, and fills
-keep their `fill-rule`. SVG exports then write each part's contours in their
-source colours in the `CUT` group, and the marks, moved with each part, in a
-`MARKS` group, so a laser that runs one step per colour (such as a Glowforge,
-which reads SVG only) gets a file it can cut without editing; importing that
-file again still selects only `CUT`.
+the colour of its outer contour and of each hole, and the unselected elements
+on its material become its marks: score lines, engraved fills, other colours.
+SVG exports then write each part's contours in their source colours in the
+`CUT` group, and its marks, moved with the part, in a `MARKS` group, so a laser
+that runs one step per colour (such as a Glowforge, which reads SVG only) gets
+a file it can cut without editing. Importing that file again still selects
+only `CUT`.
 
-Select the cut colours explicitly (`--colors '#00a000,#ff0000'`) so that open
-score lines are marks rather than open cut contours. Marks that lie on no
-single part (off the edge, across two parts, inside a hole) are left out with a
-warning per colour. Text is still left out: convert it to paths. DXF colour
-numbers 1 to 9 are written as their standard RGB colours; other DXF colour
-numbers keep the group's colour. DXF exports are unchanged. With lead-ins or
-common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON` (`#0000ff`) groups are
-added beside the coloured contours: choose source colours that differ from
-them, or the laser merges those steps.
+- Choose the cut colours or layers (`--colors '#00a000,#ff0000'`). Without a
+  choice every closed contour is cut, no marks are kept and the import says so.
+- A mark belongs to the smallest part whose material holds all of it: inside
+  the outline and outside its holes, to within twice the import tolerance, so
+  lines may run edge to edge but not past an edge, across a hole or notch, or
+  over two parts. A fill must also enclose none of the part's holes. Marks on
+  no single part are left out with a warning per colour.
+- Each sub-path of a stroke is a mark of its own; a fill's sub-paths stay
+  together and keep their `fill-rule`. An element both filled and stroked gives
+  both, and a stroked cut that is also filled keeps its fill as a mark.
+  Transparent paints, zero opacities, zero stroke widths and fills that cover
+  no area (SVG's default fill on a line) make no marks. Stock outlines (the
+  SHEET layer) are never marks. Text is left out: convert it to paths.
+- A part with marks cannot be mirrored: its scores and engraves would end up on
+  the back face.
+- DXF colour numbers 1 to 9 are written as their standard RGB colours; other
+  DXF colour numbers keep the group's colour. DXF exports are unchanged.
+  LightBurn projects keep their artwork in lbrn2 exports without this option.
+- With lead-ins or common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON`
+  (`#0000ff`) groups are added beside the coloured contours: choose source
+  colours that differ from them, or the laser merges those steps.
 
 ## Export colours and LightBurn
 
