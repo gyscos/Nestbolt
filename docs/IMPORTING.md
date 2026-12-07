@@ -241,10 +241,11 @@ selects only `CUT`.
   it. Marks on no single part are left out whole (they are not clipped, and
   `clip-path` is ignored), with a count of marks per colour; so are marks
   whose geometry cannot be read, with the first reason.
-- Each sub-path of a stroke is a mark of its own. A fill is split into groups,
-  each outer ring with the rings directly inside it (its cut-outs), so one
-  compound engrave path can hold the engraves of several parts; each group
-  keeps the fill's `fill-rule`. Marks keep their colour and fill rule only:
+- Each sub-path of a stroke is a mark of its own. A fill is split into groups
+  of sub-paths whose areas overlap (a shape with its cut-outs, overlapping
+  shapes), so one compound engrave path can hold the engraves of several
+  parts; drawn separately, the groups cover what the fill did, and each keeps
+  the fill's `fill-rule`. Marks keep their colour and fill rule only:
   strokes are written solid, 0.1 mm wide. An element both filled and stroked gives
   both. Transparent paints (`none`, `transparent`, zero alpha), zero
   opacities, zero stroke widths, strokes with no length and fills that cover

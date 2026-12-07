@@ -78,8 +78,8 @@ fn artwork_records_each_contour_colour_and_mark() {
             ("#0000ff", Paint::Stroke, 1),
             ("#0000ff", Paint::Stroke, 1),
             ("#000000", Paint::Fill(FillRule::EvenOdd), 2),
-            ("#333333", Paint::Stroke, 1),
             ("#000000", Paint::Fill(FillRule::NonZero), 1),
+            ("#333333", Paint::Stroke, 1),
         ]
     );
     assert!(!artwork.marks[0].paths[0].closed);
@@ -168,6 +168,25 @@ fn one_compound_engrave_path_marks_several_parts() {
         })
         .collect();
     assert_eq!(counts, [vec![1], vec![2]], "{:?}", library.warnings);
+}
+
+#[test]
+fn overlapping_fill_rings_stay_together() {
+    // Overlapping squares (even-odd leaves the overlap blank), a cut-out
+    // touching its square's edge, and four nested squares around the round hole
+    // wound so that non-zero leaves the hole uncovered: each fill stays one
+    // mark, kept as the source draws it.
+    let library = import(
+        &plate_with(
+            r##"<path fill="#000000" fill-rule="evenodd" stroke="none" d="M30,26H38V34H30Z M36,28H42V36H36Z"/>
+<path fill="#000000" fill-rule="evenodd" stroke="none" d="M44,26H56V36H44Z M56,28H50V34H56Z"/>
+<path fill="#000000" stroke="none" d="M7,12H23V28H7Z M8,13H22V27H8Z M9,14V26H21V14Z M9.5,14.5V25.5H20.5V14.5Z"/>"##,
+        ),
+        true,
+    );
+    let marks = &library.parts[0].artwork.as_ref().unwrap().marks;
+    let added: Vec<_> = marks[5..].iter().map(|m| m.paths.len()).collect();
+    assert_eq!(added, [2, 2, 4], "{:?}", library.warnings);
 }
 
 #[test]
@@ -440,7 +459,7 @@ fn exported_marks_follow_their_placements() {
         assert_eq!(frame.attribute("fill"), Some("#000000"));
         assert_eq!(frame.attribute("fill-rule"), Some("evenodd"));
         assert_eq!(frame.attribute("stroke"), Some("none"));
-        let badge = element(&xml, &format!("{id}-mark-4"));
+        let badge = element(&xml, &format!("{id}-mark-3"));
         assert_eq!(badge.attribute("fill-rule"), Some("nonzero"));
     }
 }

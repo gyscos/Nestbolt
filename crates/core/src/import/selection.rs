@@ -11,7 +11,7 @@ use super::{
     to_path,
 };
 use crate::artwork::{FillRule, Mark, Paint, Subpath};
-use crate::curves::{Contour, Point, bounds, contains, signed_area};
+use crate::curves::{Contour, Point, bounds, signed_area};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -176,8 +176,8 @@ impl Drawing {
                 });
                 *count += 1;
             } else if !selected && geometry {
-                let kept = if options.keep_artwork {
-                    "; kept as marks where it lies on a part"
+                let kept = if options.keep_artwork && !is_sheet_layer(options, &e.layer) {
+                    "; with keep_artwork, its visible paths on a part are kept as marks"
                 } else {
                     ""
                 };
@@ -345,10 +345,14 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, tolerance: f64) -> Vec
             ),
             Paint::Fill(_) => {
                 for group in fill_groups(&paths, tolerance) {
+                    // A group that cannot be flattened is kept, and reported
+                    // as unreadable when attached.
                     let area: f64 = group
                         .iter()
-                        .filter_map(|p| p.points(tolerance).ok())
-                        .map(|points| signed_area(&points).abs())
+                        .map(|p| {
+                            p.points(tolerance)
+                                .map_or(f64::INFINITY, |r| signed_area(&r).abs())
+                        })
                         .sum();
                     if area > tolerance * tolerance {
                         marks.push(Mark {
@@ -364,43 +368,62 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, tolerance: f64) -> Vec
     marks
 }
 
-/// A fill's sub-paths in groups that can be tested on their own: each ring at
-/// an even nesting depth with the rings directly inside it (its cut-outs).
-/// Together the groups cover what the whole fill does, by either fill rule, so
-/// one compound engrave path may hold the engraves of several parts. A
-/// sub-path that cannot be flattened is a group of its own.
+/// A fill's sub-paths in groups that can be tested on their own: sub-paths
+/// whose areas overlap, directly or through others, share a group. A group's
+/// rings add nothing to the winding number outside its own area, so drawing
+/// the groups separately covers what the whole fill did, by either fill rule,
+/// and one compound engrave path may hold the engraves of several parts. When
+/// a sub-path cannot be flattened, the fill stays whole.
 fn fill_groups(paths: &[Subpath], tolerance: f64) -> Vec<Vec<Subpath>> {
-    let rings: Vec<Option<Vec<Point>>> = paths.iter().map(|p| p.points(tolerance).ok()).collect();
-    let areas: Vec<f64> = rings
+    let Ok(rings) = paths
         .iter()
-        .map(|r| r.as_ref().map_or(0.0, |r| signed_area(r).abs()))
-        .collect();
-    let parent: Vec<Option<usize>> = (0..rings.len())
-        .map(|i| {
-            let probe = rings[i].as_ref()?.first().copied()?;
-            (0..rings.len())
-                .filter(|&j| j != i && areas[j] > areas[i])
-                .filter(|&j| rings[j].as_ref().is_some_and(|r| contains(r, probe)))
-                .min_by(|&a, &b| areas[a].total_cmp(&areas[b]))
-        })
-        .collect();
-    let depth = |mut i: usize| {
-        let mut d = 0;
-        while let Some(p) = parent[i] {
-            d += 1;
-            i = p;
-        }
-        d
+        .map(|p| p.points(tolerance))
+        .collect::<Result<Vec<_>>>()
+    else {
+        return vec![paths.to_vec()];
     };
-    (0..paths.len())
-        .filter(|&i| depth(i) % 2 == 0)
-        .map(|i| {
-            std::iter::once(i)
-                .chain((0..paths.len()).filter(|&j| parent[j] == Some(i)))
-                .map(|j| paths[j].clone())
-                .collect()
-        })
-        .collect()
+    let boxes: Vec<[f64; 4]> = rings.iter().map(|r| bounds(r)).collect();
+    let mut root: Vec<usize> = (0..rings.len()).collect();
+    fn find(root: &mut [usize], mut i: usize) -> usize {
+        while root[i] != i {
+            root[i] = root[root[i]];
+            i = root[i];
+        }
+        i
+    }
+    // Sweep along x: only rings whose bounding boxes overlap are compared.
+    let mut order: Vec<usize> = (0..rings.len()).collect();
+    order.sort_by(|&a, &b| boxes[a][0].total_cmp(&boxes[b][0]));
+    let mut active: Vec<usize> = vec![];
+    for &i in &order {
+        active.retain(|&j| boxes[j][2] >= boxes[i][0]);
+        for &j in &active {
+            let overlapping_boxes = boxes[j][1] <= boxes[i][3] && boxes[i][1] <= boxes[j][3];
+            if overlapping_boxes
+                && find(&mut root, i) != find(&mut root, j)
+                && areas_overlap(&rings[i], &rings[j])
+            {
+                let (a, b) = (find(&mut root, i), find(&mut root, j));
+                root[a] = b;
+            }
+        }
+        active.push(i);
+    }
+    let mut groups: Vec<(usize, Vec<Subpath>)> = vec![];
+    for (i, path) in paths.iter().enumerate() {
+        let r = find(&mut root, i);
+        match groups.iter_mut().find(|(g, _)| *g == r) {
+            Some((_, group)) => group.push(path.clone()),
+            None => groups.push((r, vec![path.clone()])),
+        }
+    }
+    groups.into_iter().map(|(_, group)| group).collect()
+}
+
+/// Whether the areas inside two rings overlap, whatever their winding.
+fn areas_overlap(a: &[Point], b: &[Point]) -> bool {
+    use clipper2_rust::{FillRule as Rule, intersect_64};
+    !intersect_64(&vec![to_path(a)], &vec![to_path(b)], Rule::NonZero).is_empty()
 }
 
 /// Give each mark to the smallest part whose material holds all of it (see
