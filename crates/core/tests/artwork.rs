@@ -160,7 +160,11 @@ fn invisible_paints_make_no_marks() {
 <circle fill="#000000" fill-opacity="0" stroke="#0000ff" cx="25" cy="30" r="1"/>
 <path fill="none" stroke="#0000ff" stroke-width="0" d="M5,38H20"/>
 <line x1="22" y1="38" x2="30" y2="38" stroke="#0000ff"/>
-<circle fill="rgba(0, 0, 0, 0)" stroke="#0000ff" cx="40" cy="30" r="1"/>"##,
+<circle fill="rgba(0, 0, 0, 0)" stroke="#0000ff" cx="40" cy="30" r="1"/>
+<circle fill="#00000000" stroke="#0000ff" cx="44" cy="30" r="1"/>
+<circle fill="rgb(0 0 0 / 0)" stroke="#0000ff" cx="48" cy="30" r="1"/>
+<g color="transparent"><circle fill="currentColor" stroke="#0000ff" cx="52" cy="30" r="1"/></g>
+<path fill="none" stroke="#0000ff" d="M15,20 L15,20 M15,21 L15.000005,21"/>"##,
         ),
         true,
     );
@@ -169,7 +173,9 @@ fn invisible_paints_make_no_marks() {
         .iter()
         .map(|m| (m.color.as_str(), m.paint))
         .collect();
-    assert_eq!(added, [("#0000ff", Paint::Stroke); 4]);
+    // Zero-length strokes, even in a hole, draw nothing.
+    assert_eq!(added, [("#0000ff", Paint::Stroke); 7]);
+    assert!(!has_warning(&library, "lie on no single part"));
 }
 
 #[test]
@@ -249,6 +255,13 @@ fn dxf_colour_numbers_map_to_their_standard_colours() {
     assert_eq!(svg_color("aci:1").as_deref(), Some("#ff0000"));
     assert_eq!(svg_color("aci:7").as_deref(), Some("#000000"));
     assert_eq!(svg_color("aci:30").as_deref(), Some("#ff7f00"));
+    // Neighbouring hues stay apart at every brightness.
+    let colors: std::collections::HashSet<_> = (10..250)
+        .map(|n| svg_color(&format!("aci:{n}")).unwrap())
+        .collect();
+    assert_eq!(colors.len(), 240);
+    assert_ne!(svg_color("aci:129"), svg_color("aci:139"));
+    assert_ne!(svg_color("aci:250"), svg_color("aci:7"));
     assert_eq!(svg_color("aci:0"), None);
     assert_eq!(svg_color("#00A000").as_deref(), Some("#00a000"));
     assert_eq!(svg_color("#12\" onload=\"x"), None);

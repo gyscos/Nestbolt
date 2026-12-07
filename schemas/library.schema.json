@@ -503,6 +503,25 @@
           "type": "object"
         },
         {
+          "description": "Unselected elements kept as artwork whose geometry could not be read.",
+          "properties": {
+            "count": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "kind": {
+              "const": "unreadable_marks",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "count"
+          ],
+          "type": "object"
+        },
+        {
           "description": "`keep_artwork` with no layer or colour chosen: every contour is cut.",
           "properties": {
             "kind": {

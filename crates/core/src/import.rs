@@ -81,6 +81,7 @@ pub struct ImportedPart {
     pub area: f64,
     pub bounds: [f64; 4],
     /// Source colours and marks, with [`Options::keep_artwork`].
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub artwork: Option<Artwork>,
 }
 
@@ -1989,7 +1990,10 @@ fn dxf_pieces(
         }
         drawing.entities.push(DrawingEntity {
             layer: style.layer,
-            paints: vec![(Paint::Stroke, style.color.clone())],
+            paints: vec![selection::Painted {
+                paint: Paint::Stroke,
+                color: style.color.clone(),
+            }],
             color: style.color,
             kind: e.kind.into(),
             id: None,

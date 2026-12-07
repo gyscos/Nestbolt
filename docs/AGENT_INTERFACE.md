@@ -133,7 +133,7 @@ G7 passed in the [recorded real Claude Code run](../benchmarks/results/g7-claude
 ## Colours, scores and engraves
 
 `import_parts` takes `keep_artwork: true`, with the cut `colors` or `layers`
-chosen, to keep each part's source colours and the score lines and engraves on
+chosen (or cuts on a layer named like `cut`), to keep each part's source colours and the score lines and engraves on
 it; SVG exports then write them back with each placed part
 ([importing](IMPORTING.md#colours-scores-and-engraves)).
 
