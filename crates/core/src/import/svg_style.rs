@@ -179,8 +179,8 @@ impl Style {
         next
     }
 
-    /// Each paint the element is visibly drawn with, and its colour: a stroke,
-    /// a fill, both or none. Invisible paints (see [`invisible`]), zero
+    /// Each paint the element is visibly drawn with, and its colour, in SVG's
+    /// paint order: a fill, a stroke, both or none. Invisible paints (see [`invisible`]), zero
     /// opacities and a zero stroke width draw nothing.
     pub fn paints(&self) -> Vec<Painted> {
         let rule = if self.fill_rule == "evenodd" {
@@ -195,9 +195,10 @@ impl Style {
             number.parse::<f64>().is_ok_and(|v| v <= 0.0)
         };
         let stroke_drawn = !zero(&self.stroke_opacity) && !zero(&self.stroke_width);
+        // SVG paints the fill, then the stroke over it.
         [
-            (Paint::Stroke, &self.stroke, stroke_drawn),
             (Paint::Fill(rule), &self.fill, !zero(&self.fill_opacity)),
+            (Paint::Stroke, &self.stroke, stroke_drawn),
         ]
         .into_iter()
         .filter(|(_, paint, drawn)| *drawn && !invisible(self.current(paint)))
