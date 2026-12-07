@@ -503,7 +503,7 @@
           "type": "object"
         },
         {
-          "description": "Unselected elements kept as artwork whose geometry could not be read.",
+          "description": "Marks whose geometry could not be read.",
           "properties": {
             "count": {
               "format": "uint",
@@ -535,7 +535,7 @@
           "type": "object"
         },
         {
-          "description": "Unselected elements kept as artwork that lie on no single part's material.",
+          "description": "Marks that lie on no single part's material.",
           "properties": {
             "color": {
               "type": "string"

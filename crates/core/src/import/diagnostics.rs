@@ -96,13 +96,13 @@ pub enum ImportEntry {
     UnitsMissing,
     PossibleInches,
     SvgSliceNotClipped,
-    /// Unselected elements kept as artwork whose geometry could not be read.
+    /// Marks whose geometry could not be read.
     UnreadableMarks {
         count: usize,
     },
     /// `keep_artwork` with no layer or colour chosen: every contour is cut.
     ArtworkWithoutSelection,
-    /// Unselected elements kept as artwork that lie on no single part's material.
+    /// Marks that lie on no single part's material.
     MarksOutsideParts {
         color: String,
         count: usize,
