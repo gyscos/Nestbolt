@@ -13,6 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
+use crate::artwork::{Artwork, Paint};
 use crate::curves::{Affine, Contour, Point, Segment, bounds, contains, signed_area};
 
 mod cleanup;
@@ -48,6 +49,9 @@ pub struct Options {
     /// Stock-outline layers to offer separately in a part library. None detects
     /// the SHEET layer; an empty list disables stock-outline discovery.
     pub sheet_layers: Option<Vec<String>>,
+    /// Keep each part's source colours and the unselected elements inside its
+    /// outline (score lines, engraves) as its artwork, for SVG export.
+    pub keep_artwork: bool,
 }
 
 impl Default for Options {
@@ -60,6 +64,7 @@ impl Default for Options {
             layers: None,
             colors: None,
             sheet_layers: None,
+            keep_artwork: false,
         }
     }
 }
@@ -75,6 +80,8 @@ pub struct ImportedPart {
     pub polygon: nestbolt_validator::Polygon,
     pub area: f64,
     pub bounds: [f64; 4],
+    /// Source colours and marks, with [`Options::keep_artwork`].
+    pub artwork: Option<Artwork>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -740,6 +747,7 @@ fn assemble(
         }
         let mut holes = vec![];
         let mut hole_points = vec![];
+        let mut hole_colors = vec![];
         for j in (0..loops.len()).filter(|&j| parent[j] == Some(i)) {
             let mut h = loops[j].1.clone();
             if signed_area(&h) > 0.0 {
@@ -747,7 +755,13 @@ fn assemble(
             }
             holes.push(loops[j].0.clone());
             hole_points.push(h);
+            hole_colors.push(source_color(&loops[j].2));
         }
+        let artwork = options.keep_artwork.then(|| Artwork {
+            outer_color: source_color(source),
+            hole_colors,
+            marks: vec![],
+        });
         let polygon = nestbolt_validator::Polygon {
             outer: outer_points,
             holes: hole_points,
@@ -765,9 +779,14 @@ fn assemble(
             holes,
             polygon,
             area,
+            artwork,
         });
     }
     Ok(parts)
+}
+
+fn source_color(source: &Origin) -> String {
+    source.color.clone().unwrap_or_else(|| "#000000".into())
 }
 
 // ---------------------------------------------------------------- SVG
@@ -1230,6 +1249,7 @@ fn read_svg(text: &str, options: &Options, inspect_only: bool) -> Result<Import>
         let source = Origin {
             label: id.map_or_else(|| format!("{name}-{counter}"), str::to_owned),
             location: ImportSource::new(&style.layer, name, id),
+            color: None,
         };
         let pieces = svg_shape(&node, &source, &page).and_then(|mut pieces| {
             if pieces.is_empty() {
@@ -1261,6 +1281,7 @@ fn read_svg(text: &str, options: &Options, inspect_only: bool) -> Result<Import>
             drawing.entities.push(DrawingEntity {
                 layer: style.layer.clone(),
                 color: style.color(),
+                paint: style.paint(),
                 kind: name.into(),
                 id: id.map(str::to_owned),
                 ignored,
@@ -1456,6 +1477,7 @@ fn dxf_entity(e: &Entity, effective_layer: &str, warnings: &mut Diagnostics) -> 
     let source = Origin {
         label: format!("{layer}:{}", e.kind),
         location: ImportSource::new(effective_layer, e.kind, None),
+        color: None,
     };
     let point = |x: i32, y: i32| -> Option<Point> { Some([e.get(x)?, e.get(y)?]) };
     // LINE, ELLIPSE and SPLINE store world coordinates, which their extrusion
@@ -1968,6 +1990,7 @@ fn dxf_pieces(
         drawing.entities.push(DrawingEntity {
             layer: style.layer,
             color: style.color,
+            paint: Paint::Stroke,
             kind: e.kind.into(),
             id: None,
             ignored,

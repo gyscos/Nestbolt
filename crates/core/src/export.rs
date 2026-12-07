@@ -10,13 +10,16 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result, ensure};
 use nestbolt_validator::job::{Job, Layout};
 
+use crate::artwork::Artwork;
 use crate::curves::{Affine, Contour, Segment};
 
-/// Exact outlines of one part type: an outer contour and its holes.
+/// Exact outlines of one part type: an outer contour and its holes, with the
+/// source colours and marks when the import kept them.
 #[derive(Clone, Debug)]
 pub struct Outline {
     pub outer: Contour,
     pub holes: Vec<Contour>,
+    pub artwork: Option<Artwork>,
 }
 
 impl Outline {
@@ -33,6 +36,7 @@ impl Outline {
         Self {
             outer: ring(&polygon.outer),
             holes: polygon.holes.iter().map(|h| ring(h)).collect(),
+            artwork: None,
         }
     }
 }
@@ -972,6 +976,7 @@ mod tests {
                     Outline {
                         outer: p.outer.clone(),
                         holes: p.holes.clone(),
+                        artwork: None,
                     },
                 );
                 Part {

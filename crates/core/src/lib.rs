@@ -34,6 +34,7 @@
 //! assert!(pricing.validate().is_ok());
 //! ```
 
+pub mod artwork;
 #[cfg(feature = "search")]
 pub mod clock;
 #[cfg(feature = "search")]

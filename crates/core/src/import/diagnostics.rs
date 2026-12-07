@@ -96,6 +96,11 @@ pub enum ImportEntry {
     UnitsMissing,
     PossibleInches,
     SvgSliceNotClipped,
+    /// Unselected elements kept as artwork that lie inside no part's outline.
+    MarksOutsideParts {
+        color: String,
+        count: usize,
+    },
 }
 
 // The historic display label is part of the public warning and part output.
@@ -104,6 +109,8 @@ pub enum ImportEntry {
 pub(super) struct Origin {
     pub label: String,
     pub location: ImportSource,
+    /// The entity's colour, set once the cut selection has read it.
+    pub color: Option<String>,
 }
 
 impl Origin {
@@ -111,6 +118,7 @@ impl Origin {
         Self {
             label: format!("{layer}:{entity}"),
             location: ImportSource::new(layer, entity, None),
+            color: None,
         }
     }
 }

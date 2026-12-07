@@ -66,6 +66,10 @@ pub struct LibraryPart {
     pub components: Vec<nestbolt_validator::Polygon>,
     pub area_mm2: f64,
     pub bounds_mm: [f64; 4],
+    /// Source colours and the marks inside the outline, from an import with
+    /// `keep_artwork`; SVG exports write them back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub artwork: Option<crate::artwork::Artwork>,
 }
 
 impl Library {
@@ -165,6 +169,7 @@ impl Library {
                     components: vec![],
                     area_mm2: p.area,
                     bounds_mm: p.bounds,
+                    artwork: p.artwork,
                 });
             }
         }
@@ -445,6 +450,7 @@ impl Request {
                 Outline {
                     outer: p.outer.clone(),
                     holes: p.holes.clone(),
+                    artwork: p.artwork.clone(),
                 },
             );
         }

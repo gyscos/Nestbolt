@@ -4,6 +4,7 @@ use anyhow::{Result, ensure};
 use roxmltree::{Document, Node};
 
 use super::selection::{color_key, cut_name, ignored_layer};
+use crate::artwork::Paint;
 
 #[derive(Clone)]
 pub(super) struct Style {
@@ -158,6 +159,15 @@ impl Style {
                 .and_then(|v| v.parse::<f64>().ok())
                 .is_some_and(|v| v <= 0.0);
         next
+    }
+
+    /// A stroke when there is one: the paint [`Style::color`] reports.
+    pub fn paint(&self) -> Paint {
+        if self.stroke != "none" {
+            Paint::Stroke
+        } else {
+            Paint::Fill
+        }
     }
 
     pub fn color(&self) -> String {

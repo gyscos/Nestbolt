@@ -7,8 +7,10 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Diagnostics, FailureReason, Import, ImportEntry, ImportFailed, ImportReport, ImportSource,
-    Options, Piece, SkipReason, assemble,
+    ImportedPart, Options, Piece, SkipReason, assemble,
 };
+use crate::artwork::{Mark, Paint};
+use crate::curves::{Contour, contains};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -22,6 +24,7 @@ pub struct Channel {
 pub(super) struct DrawingEntity {
     pub layer: String,
     pub color: String,
+    pub paint: Paint,
     pub kind: String,
     pub id: Option<String>,
     pub ignored: Option<(SkipReason, &'static str)>,
@@ -143,6 +146,7 @@ impl Drawing {
             .map(|v| v.iter().map(|s| color_key(s)).collect::<Vec<_>>());
         let mut skipped = BTreeMap::<String, (usize, Exclusion)>::new();
         let mut pieces = vec![];
+        let mut marks = vec![];
         for e in self.entities {
             let geometry = e.has_geometry;
             let color = color_key(&e.color);
@@ -167,6 +171,24 @@ impl Drawing {
                     (0, Exclusion::Ignored(source, reason))
                 });
                 *count += 1;
+            } else if !selected && geometry && options.keep_artwork {
+                // Unreadable geometry outside the cut selection is left out,
+                // as it would be without artwork.
+                if let (Ok(entity_pieces), false) = (e.pieces, inspect_only) {
+                    marks.push(Mark {
+                        color,
+                        paint: e.paint,
+                        paths: entity_pieces
+                            .into_iter()
+                            .filter(|p| !p.segments.is_empty())
+                            .map(|p| Contour {
+                                start: p.start,
+                                segments: p.segments,
+                            })
+                            .collect(),
+                    });
+                }
+                continue;
             } else if !selected && geometry {
                 let group = format!(
                     "geometry on layer {:?}, colour {color}: excluded by cut selection",
@@ -177,14 +199,17 @@ impl Drawing {
                         0,
                         Exclusion::NotSelected {
                             layer: e.layer.clone(),
-                            color,
+                            color: color.clone(),
                         },
                     )
                 });
                 *count += 1;
             }
             if selected && !inspect_only {
-                pieces.extend(e.pieces?);
+                pieces.extend(e.pieces?.into_iter().map(|mut piece| {
+                    piece.source.color = Some(color.clone());
+                    piece
+                }));
             }
         }
         report.layers = layers.into_values().collect();
@@ -243,7 +268,9 @@ impl Drawing {
         let parts = if inspect_only {
             vec![]
         } else {
-            assemble(pieces, options, &mut warnings, &mut report)?
+            let mut parts = assemble(pieces, options, &mut warnings, &mut report)?;
+            attach_marks(&mut parts, marks, &mut warnings);
+            parts
         };
         report.entries = warnings.entries;
         if parts.is_empty() && !inspect_only {
@@ -259,5 +286,36 @@ impl Drawing {
             warnings: warnings.messages,
             report,
         })
+    }
+}
+
+/// Give each mark to the smallest part whose outline holds its first point;
+/// report the marks that lie in no part, per colour.
+fn attach_marks(parts: &mut [ImportedPart], marks: Vec<Mark>, warnings: &mut Diagnostics) {
+    let mut outside = BTreeMap::<String, usize>::new();
+    for mark in marks {
+        let Some(probe) = mark.paths.first().map(|p| p.start) else {
+            continue;
+        };
+        let owner = parts
+            .iter_mut()
+            .filter(|p| contains(&p.polygon.outer, probe))
+            .min_by(|a, b| a.area.total_cmp(&b.area))
+            .and_then(|p| p.artwork.as_mut());
+        match owner {
+            Some(artwork) => artwork.marks.push(mark),
+            None => *outside.entry(mark.color).or_default() += 1,
+        }
+    }
+    for (color, count) in outside {
+        warnings.push(
+            ImportEntry::MarksOutsideParts {
+                color: color.clone(),
+                count,
+            },
+            format!(
+                "left out {count} unselected element(s) of colour {color} that lie inside no part"
+            ),
+        );
     }
 }
