@@ -343,18 +343,9 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, tolerance: f64) -> Vec
                         paths: vec![path.clone()],
                     }),
             ),
-            Paint::Fill(_) => {
+            Paint::Fill(rule) => {
                 for group in fill_groups(&paths, tolerance) {
-                    // A group that cannot be flattened is kept, and reported
-                    // as unreadable when attached.
-                    let area: f64 = group
-                        .iter()
-                        .map(|p| {
-                            p.points(tolerance)
-                                .map_or(f64::INFINITY, |r| signed_area(&r).abs())
-                        })
-                        .sum();
-                    if area > tolerance * tolerance {
+                    if covered_area(&group, rule, tolerance) > tolerance * tolerance {
                         marks.push(Mark {
                             color: color.clone(),
                             paint,
@@ -409,15 +400,41 @@ fn fill_groups(paths: &[Subpath], tolerance: f64) -> Vec<Vec<Subpath>> {
         }
         active.push(i);
     }
-    let mut groups: Vec<(usize, Vec<Subpath>)> = vec![];
+    // Groups in the order of their first sub-path.
+    let mut index_of_root = std::collections::HashMap::new();
+    let mut groups: Vec<Vec<Subpath>> = vec![];
     for (i, path) in paths.iter().enumerate() {
         let r = find(&mut root, i);
-        match groups.iter_mut().find(|(g, _)| *g == r) {
-            Some((_, group)) => group.push(path.clone()),
-            None => groups.push((r, vec![path.clone()])),
-        }
+        let index = *index_of_root.entry(r).or_insert_with(|| {
+            groups.push(vec![]);
+            groups.len() - 1
+        });
+        groups[index].push(path.clone());
     }
-    groups.into_iter().map(|(_, group)| group).collect()
+    groups
+}
+
+/// The area a fill group covers by its fill rule, every sub-path closed, in mm²;
+/// unbounded when a sub-path cannot be flattened, so that the group is kept and
+/// reported as unreadable when attached.
+fn covered_area(group: &[Subpath], rule: FillRule, tolerance: f64) -> f64 {
+    use clipper2_rust::{FillRule as Rule, Paths64, union_subjects_64};
+    let Ok(rings) = group
+        .iter()
+        .map(|p| p.points(tolerance).map(|r| to_path(&r)))
+        .collect::<Result<Paths64>>()
+    else {
+        return f64::INFINITY;
+    };
+    let rule = match rule {
+        FillRule::NonZero => Rule::NonZero,
+        FillRule::EvenOdd => Rule::EvenOdd,
+    };
+    union_subjects_64(&rings, rule)
+        .iter()
+        .map(|ring| signed_area(&from_path(ring)))
+        .sum::<f64>()
+        .abs()
 }
 
 /// Whether the areas inside two rings overlap, whatever their winding.
