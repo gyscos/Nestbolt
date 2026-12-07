@@ -159,7 +159,12 @@ fn invisible_paints_make_no_marks() {
             r##"<circle fill="transparent" stroke="#0000ff" cx="30" cy="20" r="2"/>
 <circle fill="#000000" fill-opacity="0" stroke="#0000ff" cx="25" cy="30" r="1"/>
 <path fill="none" stroke="#0000ff" stroke-width="0" d="M5,38H20"/>
-<line x1="22" y1="38" x2="30" y2="38" stroke="#0000ff"/>"##,
+<line x1="22" y1="38" x2="30" y2="38" stroke="#0000ff"/>
+<circle fill="rgba(0, 0, 0, 0)" stroke="#0000ff" cx="40" cy="30" r="1"/>
+<circle fill="#00000000" stroke="#0000ff" cx="44" cy="30" r="1"/>
+<circle fill="rgb(0 0 0 / 0)" stroke="#0000ff" cx="48" cy="30" r="1"/>
+<g color="transparent"><circle fill="currentColor" stroke="#0000ff" cx="52" cy="30" r="1"/></g>
+<path fill="none" stroke="#0000ff" d="M15,20 L15,20 M15,21 L15.000005,21"/>"##,
         ),
         true,
     );
@@ -168,19 +173,44 @@ fn invisible_paints_make_no_marks() {
         .iter()
         .map(|m| (m.color.as_str(), m.paint))
         .collect();
-    assert_eq!(added, [("#0000ff", Paint::Stroke); 3]);
+    // Zero-length strokes, even in a hole, draw nothing.
+    assert_eq!(added, [("#0000ff", Paint::Stroke); 7]);
+    assert!(!has_warning(&library, "lie on no single part"));
 }
 
 #[test]
-fn a_filled_cut_engraves_its_area() {
+fn a_fill_is_tested_by_the_area_it_covers() {
+    // A frame engraved around the round hole, leaving the hole uncovered, is
+    // kept; a disc on the hole and an unclosed square over it are left out.
+    let library = import(
+        &plate_with(
+            r##"<path fill="#000000" fill-rule="evenodd" stroke="none" d="M8,13H22V27H8Z M9,14H21V26H9Z"/>
+<circle fill="#000000" stroke="none" cx="15" cy="20" r="5"/>
+<path fill="#000000" stroke="none" d="M8,13H22V27H8"/>"##,
+        ),
+        true,
+    );
+    let marks = &library.parts[0].artwork.as_ref().unwrap().marks;
+    assert_eq!(marks.len(), 6, "{:?}", library.warnings);
+    assert_eq!(marks[5].paint, Paint::Fill(FillRule::EvenOdd));
+    assert!(has_warning(
+        &library,
+        "left out 2 unselected element(s) of colour #000000 that lie on no single part"
+    ));
+}
+
+#[test]
+fn a_cut_contours_own_fill_is_not_a_mark() {
+    // SVG fills every outline drawn without fill="none".
     let svg = r##"<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 40 20">
-<path fill="#000000" stroke="#00a000" d="M0,0H40V20H0Z"/>
+<path stroke="#00a000" d="M0,0H40V20H0Z"/>
+<circle stroke="#ff0000" cx="10" cy="10" r="3"/>
 </svg>"##;
-    let library = import_with("badge.svg", svg, &["#00a000"], true);
+    let library = import_with("badge.svg", svg, &["#00a000", "#ff0000"], true);
     let artwork = library.parts[0].artwork.as_ref().unwrap();
     assert_eq!(artwork.outer_color, "#00a000");
-    assert_eq!(artwork.marks.len(), 1);
-    assert_eq!(artwork.marks[0].paint, Paint::Fill(FillRule::NonZero));
+    assert!(artwork.marks.is_empty());
+    assert!(!has_warning(&library, "lie on no single part"));
 }
 
 #[test]
@@ -224,7 +254,15 @@ fn without_keep_artwork_the_library_has_none() {
 fn dxf_colour_numbers_map_to_their_standard_colours() {
     assert_eq!(svg_color("aci:1").as_deref(), Some("#ff0000"));
     assert_eq!(svg_color("aci:7").as_deref(), Some("#000000"));
-    assert_eq!(svg_color("aci:200"), None);
+    assert_eq!(svg_color("aci:30").as_deref(), Some("#ff7f00"));
+    // Neighbouring hues stay apart at every brightness.
+    let colors: std::collections::HashSet<_> = (10..250)
+        .map(|n| svg_color(&format!("aci:{n}")).unwrap())
+        .collect();
+    assert_eq!(colors.len(), 240);
+    assert_ne!(svg_color("aci:129"), svg_color("aci:139"));
+    assert_ne!(svg_color("aci:250"), svg_color("aci:7"));
+    assert_eq!(svg_color("aci:0"), None);
     assert_eq!(svg_color("#00A000").as_deref(), Some("#00a000"));
     assert_eq!(svg_color("#12\" onload=\"x"), None);
 }

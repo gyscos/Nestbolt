@@ -7,10 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Diagnostics, FailureReason, Import, ImportEntry, ImportFailed, ImportReport, ImportSource,
-    ImportedPart, NM, Options, Piece, SILENT_JOIN_MM, SkipReason, assemble, dist, to_path,
+    ImportedPart, NM, Options, Piece, SILENT_JOIN_MM, SkipReason, assemble, dist, from_path,
+    to_path,
 };
-use crate::artwork::{Mark, Paint, Subpath};
-use crate::curves::{Contour, Point, bounds, contains, signed_area};
+use crate::artwork::{FillRule, Mark, Paint, Subpath};
+use crate::curves::{Contour, Point, bounds, signed_area};
 
 #[derive(Clone, Debug, Serialize, Deserialize, JsonSchema)]
 pub struct Channel {
@@ -24,8 +25,9 @@ pub struct Channel {
 pub(super) struct DrawingEntity {
     pub layer: String,
     pub color: String,
-    /// Each paint the entity is drawn with, and its colour.
-    pub paints: Vec<(Paint, String)>,
+    /// Each paint the entity is visibly drawn with; `color` is the one the cut
+    /// selection matches.
+    pub paints: Vec<Painted>,
     pub kind: String,
     pub id: Option<String>,
     pub ignored: Option<(SkipReason, &'static str)>,
@@ -148,6 +150,8 @@ impl Drawing {
         let mut skipped = BTreeMap::<String, (usize, Exclusion)>::new();
         let mut pieces = vec![];
         let mut marks = vec![];
+        // Unselected elements kept as artwork whose geometry cannot be read.
+        let mut unreadable = 0;
         for e in self.entities {
             let geometry = e.has_geometry;
             let color = color_key(&e.color);
@@ -192,22 +196,9 @@ impl Drawing {
                 continue;
             }
             if selected {
-                let entity_pieces = e.pieces?;
-                // A stroked cut that is also filled engraves its area: keep the
-                // fill as a mark.
-                let stroked = e.paints.iter().any(|(paint, _)| *paint == Paint::Stroke);
-                if options.keep_artwork && stroked {
-                    let fills = e
-                        .paints
-                        .into_iter()
-                        .filter(|(paint, _)| *paint != Paint::Stroke);
-                    marks.extend(entity_marks(
-                        entity_pieces.clone(),
-                        fills.collect(),
-                        options,
-                    ));
-                }
-                pieces.extend(entity_pieces.into_iter().map(|mut piece| {
+                // A cut contour's own fill is not a mark: SVG fills every
+                // outline drawn without `fill="none"` black.
+                pieces.extend(e.pieces?.into_iter().map(|mut piece| {
                     piece.source.color = Some(color.clone());
                     piece
                 }));
@@ -215,9 +206,13 @@ impl Drawing {
                 && geometry
                 && ignore.is_none()
                 && !sheet_layer(options, &e.layer)
-                && let Ok(entity_pieces) = e.pieces
             {
-                marks.extend(entity_marks(entity_pieces, e.paints, options));
+                match e.pieces {
+                    Ok(entity_pieces) => {
+                        marks.extend(entity_marks(entity_pieces, e.paints, options))
+                    }
+                    Err(_) => unreadable += 1,
+                }
             }
         }
         if options.keep_artwork && !inspect_only && !explicit && !named {
@@ -283,7 +278,13 @@ impl Drawing {
             vec![]
         } else {
             let mut parts = assemble(pieces, options, &mut warnings, &mut report)?;
-            attach_marks(&mut parts, marks, options.tolerance, &mut warnings);
+            attach_marks(
+                &mut parts,
+                marks,
+                options.tolerance,
+                unreadable,
+                &mut warnings,
+            );
             parts
         };
         report.entries = warnings.entries;
@@ -316,7 +317,7 @@ fn sheet_layer(options: &Options, layer: &str) -> bool {
 /// which lines may belong to different parts, and one per fill, whose
 /// sub-paths combine by its fill rule. Fills that enclose no area (such as
 /// SVG's default black fill on an open line) are left out.
-fn entity_marks(pieces: Vec<Piece>, paints: Vec<(Paint, String)>, options: &Options) -> Vec<Mark> {
+fn entity_marks(pieces: Vec<Piece>, paints: Vec<Painted>, options: &Options) -> Vec<Mark> {
     let paths: Vec<Subpath> = pieces
         .into_iter()
         .filter(|p| !p.segments.is_empty())
@@ -329,14 +330,20 @@ fn entity_marks(pieces: Vec<Piece>, paints: Vec<(Paint, String)>, options: &Opti
         })
         .collect();
     let mut marks = vec![];
-    for (paint, color) in paints {
+    for Painted { paint, color } in paints {
         let color = color_key(&color);
         match paint {
-            Paint::Stroke => marks.extend(paths.iter().map(|path| Mark {
-                color: color.clone(),
-                paint,
-                paths: vec![path.clone()],
-            })),
+            // A stroke with no length draws nothing.
+            Paint::Stroke => marks.extend(
+                paths
+                    .iter()
+                    .filter(|path| path.path.length() > options.tolerance)
+                    .map(|path| Mark {
+                        color: color.clone(),
+                        paint,
+                        paths: vec![path.clone()],
+                    }),
+            ),
             Paint::Fill(_) => {
                 let area: f64 = paths
                     .iter()
@@ -363,39 +370,45 @@ fn attach_marks(
     parts: &mut [ImportedPart],
     marks: Vec<Mark>,
     tolerance: f64,
+    mut unreadable: usize,
     warnings: &mut Diagnostics,
 ) {
     let slack = 2.0 * tolerance;
     let mut materials: Vec<Option<Material>> = parts.iter().map(|_| None).collect();
     let mut outside = BTreeMap::<String, usize>::new();
     for mark in marks {
-        let owner = mark
+        let Some(lines) = mark
             .paths
             .iter()
             .map(|p| p.points(tolerance).ok())
             .collect::<Option<Vec<_>>>()
-            .and_then(|lines| {
-                let all: Vec<Point> = lines.concat();
-                let [x0, y0, x1, y1] = bounds(&all);
-                (0..parts.len())
-                    .filter(|&i| {
-                        let b = parts[i].bounds;
-                        x0 >= b[0] - slack
-                            && y0 >= b[1] - slack
-                            && x1 <= b[2] + slack
-                            && y1 <= b[3] + slack
-                    })
-                    .filter(|&i| {
-                        materials[i]
-                            .get_or_insert_with(|| Material::new(&parts[i].polygon, slack))
-                            .holds(&mark, &lines)
-                    })
-                    .min_by(|&a, &b| parts[a].area.total_cmp(&parts[b].area))
-            });
+        else {
+            unreadable += 1;
+            continue;
+        };
+        let mark_bounds = bounds(&lines.concat());
+        let [x0, y0, x1, y1] = mark_bounds;
+        let owner = (0..parts.len())
+            .filter(|&i| {
+                let b = parts[i].bounds;
+                x0 >= b[0] - slack && y0 >= b[1] - slack && x1 <= b[2] + slack && y1 <= b[3] + slack
+            })
+            .filter(|&i| {
+                materials[i]
+                    .get_or_insert_with(|| Material::new(&parts[i].polygon, slack))
+                    .holds(&mark, &lines, mark_bounds, slack)
+            })
+            .min_by(|&a, &b| parts[a].area.total_cmp(&parts[b].area));
         match owner.and_then(|i| parts[i].artwork.as_mut()) {
             Some(artwork) => artwork.marks.push(mark),
             None => *outside.entry(mark.color).or_default() += 1,
         }
+    }
+    if unreadable > 0 {
+        warnings.push(
+            ImportEntry::UnreadableMarks { count: unreadable },
+            format!("left out {unreadable} unselected element(s) whose geometry could not be read"),
+        );
     }
     for (color, count) in outside {
         warnings.push(
@@ -410,11 +423,21 @@ fn attach_marks(
     }
 }
 
+/// The longest piece of a line, in nanometres, that Clipper2 may leave outside
+/// a boundary the line only touches.
+const CLIPPER_STUB_NM: f64 = 10.0;
+
+/// One paint an element is drawn with, and its colour.
+#[derive(Clone, Debug)]
+pub(super) struct Painted {
+    pub paint: Paint,
+    pub color: String,
+}
+
 /// A part's material (outer contour less its holes) grown by a slack, in
-/// Clipper2 coordinates, with its holes for the fill test.
+/// Clipper2 coordinates.
 struct Material {
     grown: clipper2_rust::Paths64,
-    holes: Vec<Vec<Point>>,
 }
 
 impl Material {
@@ -431,63 +454,74 @@ impl Material {
         );
         let mut grown = clipper2_rust::Paths64::new();
         engine.execute(slack * NM, &mut grown);
-        Self {
-            grown,
-            holes: polygon.holes.clone(),
-        }
+        Self { grown }
     }
 
-    /// Whether every flattened line of the mark stays on the material: inside
-    /// the outer contour and outside every hole, to within the slack, so that
-    /// lines may run edge to edge. A fill must also enclose no hole, where it
-    /// would mark a part nested in it.
-    fn holds(&self, mark: &Mark, lines: &[Vec<Point>]) -> bool {
-        use clipper2_rust::{ClipType, Clipper64, FillRule, Paths64};
-        let open: Paths64 = mark
-            .paths
-            .iter()
-            .zip(lines)
-            .map(|(path, points)| {
-                let mut line = to_path(points);
-                if path.closed
-                    && let Some(&first) = line.first()
-                {
-                    line.push(first);
-                }
-                line
-            })
-            .collect();
+    /// Whether the mark stays on the material: inside the outer contour and
+    /// outside every hole, to within the slack, so that lines may run edge to
+    /// edge. A stroke is tested along its flattened lines; a fill by the area
+    /// it covers (every sub-path closed, by its fill rule), which must not
+    /// reach into a hole, where it would mark a part nested in it.
+    fn holds(&self, mark: &Mark, lines: &[Vec<Point>], mark_bounds: [f64; 4], slack: f64) -> bool {
+        use clipper2_rust::{ClipType, Clipper64, FillRule as Rule, Paths64, Rect64};
         let mut clipper = Clipper64::new();
-        clipper.add_open_subject(&open);
-        clipper.add_clip(&self.grown);
-        let (mut closed, mut off) = (Paths64::new(), Paths64::new());
-        if !clipper.execute(
-            ClipType::Difference,
-            FillRule::NonZero,
-            &mut closed,
-            Some(&mut off),
-        ) {
+        let (mut closed, mut open) = (Paths64::new(), Paths64::new());
+        let rule = match mark.paint {
+            Paint::Stroke => {
+                let paths: Paths64 = mark
+                    .paths
+                    .iter()
+                    .zip(lines)
+                    .map(|(path, points)| {
+                        let mut line = to_path(points);
+                        if path.closed
+                            && let Some(&first) = line.first()
+                        {
+                            line.push(first);
+                        }
+                        line
+                    })
+                    .collect();
+                clipper.add_open_subject(&paths);
+                Rule::NonZero
+            }
+            Paint::Fill(rule) => {
+                clipper.add_subject(&lines.iter().map(|l| to_path(l)).collect());
+                match rule {
+                    FillRule::NonZero => Rule::NonZero,
+                    FillRule::EvenOdd => Rule::EvenOdd,
+                }
+            }
+        };
+        // Only the material near the mark matters: cropping it to the mark's
+        // bounds (in linear time) keeps the boolean operation small on large
+        // outlines.
+        let [x0, y0, x1, y1] = mark_bounds.map(|v| v * NM);
+        let margin = 2.0 * slack * NM + 1.0;
+        let window = Rect64::new(
+            (x0 - margin).floor() as i64,
+            (y0 - margin).floor() as i64,
+            (x1 + margin).ceil() as i64,
+            (y1 + margin).ceil() as i64,
+        );
+        clipper.add_clip(&clipper2_rust::rect_clip_64(&window, &self.grown));
+        if !clipper.execute(ClipType::Difference, rule, &mut closed, Some(&mut open)) {
             return false;
         }
-        // Clipper2 may leave a point or a nanometre stub where a line meets
-        // the grown boundary.
-        let stray = off.iter().any(|piece| {
+        // Clipper2 may leave a point or a nanometre stub where a line meets the
+        // grown boundary, and slivers along it from a fill.
+        let stray_line = open.iter().any(|piece| {
             piece
                 .windows(2)
                 .map(|w| ((w[1].x - w[0].x) as f64).hypot((w[1].y - w[0].y) as f64))
                 .sum::<f64>()
-                > 10.0
+                > CLIPPER_STUB_NM
         });
-        if stray {
-            return false;
-        }
-        match mark.paint {
-            Paint::Stroke => true,
-            Paint::Fill(_) => !self.holes.iter().any(|hole| {
-                lines.iter().zip(&mark.paths).any(|(points, path)| {
-                    path.closed && hole.first().is_some_and(|&q| contains(points, q))
-                })
-            }),
-        }
+        let stray_area = closed
+            .iter()
+            .map(|ring| signed_area(&from_path(ring)).abs())
+            .sum::<f64>()
+            > slack * slack;
+        !stray_line && !stray_area
     }
 }

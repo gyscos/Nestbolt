@@ -44,9 +44,13 @@ Every output refers back to the original part and one rigid transform. Exact
 allowed f64 angles are retained on export instead of round-tripping f32 trig.
 
 Remnant islands share a physical sheet identity and stock count, each with its own
-collision region. Defects and margins are blocking zones. The first pass uses the
-larger of edge and part gaps plus a scale-dependent rounding guard, so it can be
-more restrictive than requested. Apart from parts that fit no stock at any allowed
+collision region. Defects, and the margins of remnant outlines, are blocking
+zones; a rectangular sheet's margins shrink its collision rectangle. The first
+pass keeps the part gap between parts plus a scale-dependent rounding guard, and
+moves a rectangular sheet's walls so that parts keep only the edge gap from its
+usable edges; with remnant outlines or defects it keeps the larger of the two
+gaps from them, so it can be more restrictive than requested. A sheet size too
+small for the edge gap takes no parts. Apart from parts that fit no stock at any allowed
 angle (below), it does not claim infeasibility after failing to place a part.
 Search must later recover those lost options and reduce sheet usage.
 

@@ -81,6 +81,7 @@ pub struct ImportedPart {
     pub area: f64,
     pub bounds: [f64; 4],
     /// Source colours and marks, with [`Options::keep_artwork`].
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub artwork: Option<Artwork>,
 }
 
@@ -446,7 +447,7 @@ pub(super) fn to_path(ring: &[Point]) -> clipper2_rust::Path64 {
         .collect()
 }
 
-fn from_path(path: &clipper2_rust::Path64) -> Vec<Point> {
+pub(super) fn from_path(path: &clipper2_rust::Path64) -> Vec<Point> {
     path.iter()
         .map(|p| [p.x as f64 / NM, p.y as f64 / NM])
         .collect()
@@ -1989,7 +1990,10 @@ fn dxf_pieces(
         }
         drawing.entities.push(DrawingEntity {
             layer: style.layer,
-            paints: vec![(Paint::Stroke, style.color.clone())],
+            paints: vec![selection::Painted {
+                paint: Paint::Stroke,
+                color: style.color.clone(),
+            }],
             color: style.color,
             kind: e.kind.into(),
             id: None,

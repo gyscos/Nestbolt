@@ -3,6 +3,7 @@
 use anyhow::{Result, ensure};
 use roxmltree::{Document, Node};
 
+use super::selection::Painted;
 use super::selection::{color_key, cut_name, ignored_layer};
 use crate::artwork::{FillRule, Paint};
 
@@ -179,9 +180,9 @@ impl Style {
     }
 
     /// Each paint the element is visibly drawn with, and its colour: a stroke,
-    /// a fill, both or none. Transparent paints, zero opacities and a zero
-    /// stroke width draw nothing.
-    pub fn paints(&self) -> Vec<(Paint, String)> {
+    /// a fill, both or none. Invisible paints (see [`invisible`]), zero
+    /// opacities and a zero stroke width draw nothing.
+    pub fn paints(&self) -> Vec<Painted> {
         let rule = if self.fill_rule == "evenodd" {
             FillRule::EvenOdd
         } else {
@@ -199,9 +200,21 @@ impl Style {
             (Paint::Fill(rule), &self.fill, !zero(&self.fill_opacity)),
         ]
         .into_iter()
-        .filter(|(_, paint, drawn)| *drawn && !matches!(paint.as_str(), "none" | "transparent"))
-        .map(|(kind, paint, _)| (kind, self.resolve(paint)))
+        .filter(|(_, paint, drawn)| *drawn && !invisible(self.current(paint)))
+        .map(|(paint, value, _)| Painted {
+            paint,
+            color: self.resolve(value),
+        })
         .collect()
+    }
+
+    /// The paint itself, or the current colour for `currentColor`.
+    fn current<'a>(&'a self, paint: &'a str) -> &'a str {
+        if paint == "currentColor" {
+            &self.current_color
+        } else {
+            paint
+        }
     }
 
     /// The stroke colour when there is a stroke, otherwise the fill colour.
@@ -215,10 +228,30 @@ impl Style {
     }
 
     fn resolve(&self, paint: &str) -> String {
-        color_key(if paint == "currentColor" {
-            &self.current_color
-        } else {
-            paint
-        })
+        color_key(self.current(paint))
     }
+}
+
+/// Whether a paint draws nothing: `none`, or a colour with zero alpha
+/// (`transparent`, `#0000`, `rgba(0, 0, 0, 0)`, `rgb(0 0 0 / 0)`, ...).
+fn invisible(paint: &str) -> bool {
+    let paint = paint.trim();
+    if paint.eq_ignore_ascii_case("none") {
+        return true;
+    }
+    if let Ok(color) = paint.parse::<svgtypes::Color>() {
+        return color.alpha == 0;
+    }
+    // CSS Color 4 functions, which svgtypes does not read: `rgb(0 0 0 / 0)`.
+    paint
+        .strip_suffix(')')
+        .and_then(|p| p.split_once('/'))
+        .and_then(|(_, alpha)| {
+            let alpha = alpha.trim();
+            match alpha.strip_suffix('%') {
+                Some(percent) => percent.trim().parse::<f64>().ok(),
+                None => alpha.parse::<f64>().ok(),
+            }
+        })
+        .is_some_and(|alpha| alpha <= 0.0)
 }

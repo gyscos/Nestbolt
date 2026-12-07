@@ -220,33 +220,43 @@ every part as one black path in the `CUT` group. With `keep_artwork`
 (`--keep-artwork` on the CLI, `keep_artwork: true` in MCP), each part also keeps
 the colour of its outer contour and of each hole, and the unselected elements
 on its material become its marks: score lines, engraved fills, other colours.
-SVG exports then write each part's contours in their source colours in the
-`CUT` group, and its marks, moved with the part, in a `MARKS` group, so a laser
-that runs one step per colour (such as a Glowforge, which reads SVG only) gets
-a file it can cut without editing. Importing that file again still selects
-only `CUT`.
+SVG exports then write each part's marks, moved with the part, in a `MARKS`
+group, followed by its contours in their source colours in the `CUT` group, so
+a laser that runs one step per colour (such as a Glowforge, which reads SVG
+only) gets a file it can cut without editing. Importing that file again still
+selects only `CUT`.
 
-- Choose the cut colours or layers (`--colors '#00a000,#ff0000'`). Without a
-  choice every closed contour is cut, no marks are kept and the import says so.
+- Choose the cut colours or layers (`--colors '#00a000,#ff0000'`), or put the
+  cuts on a layer named like `cut`, `outline` or `profile`. Otherwise every
+  closed contour is cut, no marks are kept and the import says so.
+  A cut contour's own fill is not a mark (SVG fills every outline drawn without
+  `fill="none"`): draw engraves as elements of their own.
 - A mark belongs to the smallest part whose material holds all of it: inside
   the outline and outside its holes, to within twice the import tolerance, so
   lines may run edge to edge but not past an edge, across a hole or notch, or
-  over two parts. A fill must also enclose none of the part's holes. Marks on
-  no single part are left out with a warning per colour.
+  over two parts. A fill is tested by the area it covers (every sub-path
+  closed, by its fill rule), so an engrave may surround a hole but not cover
+  it. Marks on no single part are left out whole (they are not clipped, and
+  `clip-path` is ignored), with a warning per colour; so are marks whose
+  geometry cannot be read.
 - Each sub-path of a stroke is a mark of its own; a fill's sub-paths stay
   together and keep their `fill-rule`. An element both filled and stroked gives
-  both, and a stroked cut that is also filled keeps its fill as a mark.
-  Transparent paints, zero opacities, zero stroke widths and fills that cover
+  both. Transparent paints (`none`, `transparent`, zero alpha), zero
+  opacities, zero stroke widths, strokes with no length and fills that cover
   no area (SVG's default fill on a line) make no marks. Stock outlines (the
-  SHEET layer) are never marks. Text is left out: convert it to paths.
+  SHEET layer), elements on bend, extent or construction layers, hidden
+  elements, images and text are never marks: convert text to paths.
 - A part with marks cannot be mirrored: its scores and engraves would end up on
   the back face.
-- DXF colour numbers 1 to 9 are written as their standard RGB colours; other
-  DXF colour numbers keep the group's colour. DXF exports are unchanged.
+- DXF colour numbers are written as their colours in AutoCAD's default
+  palette, except 7, which is black as cut lines are; some numbers share a
+  colour there too (1 and 10, 2 and 50, ...). DXF exports are unchanged.
   LightBurn projects keep their artwork in lbrn2 exports without this option.
 - With lead-ins or common-line cuts, the `LEADIN` (`#ff0000`) and `COMMON`
   (`#0000ff`) groups are added beside the coloured contours: choose source
-  colours that differ from them, or the laser merges those steps.
+  colours that differ from them, or the laser merges those steps. Importing
+  such a sheet again with `keep_artwork` makes its `COMMON` and `LEADIN`
+  paths marks.
 
 ## Export colours and LightBurn
 
