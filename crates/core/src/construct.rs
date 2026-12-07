@@ -254,8 +254,8 @@ impl std::fmt::Display for Unfit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "part {} does not fit any sheet at its allowed rotations while keeping the larger \
-             of the part and edge spacing from the usable sheet edges; more time will not help",
+            "part {} does not fit any sheet at its allowed rotations while keeping the edge \
+             spacing from the usable sheet edges; more time will not help",
             self.part
         )
     }
@@ -565,7 +565,49 @@ fn angles(part: &Part, options: Options) -> Result<Vec<f64>> {
     })
 }
 
-fn container_regions(stock: &Stock, index: usize, importer: &Importer) -> Result<Vec<Container>> {
+/// The clearance the constructor's single jagua separation keeps.
+///
+/// Jagua keeps one separation between parts and between a part and its
+/// container or zones. Rectangular sheets move their walls so that parts keep
+/// only the edge clearance from them ([`edge_expansion`]), so the part
+/// clearance sets the separation. Remnant outlines and defects stay in place
+/// and keep the separation, which must then also cover the edge clearance.
+fn separation_clearance(job: &Job) -> f64 {
+    let fixed_edges = job
+        .stocks
+        .iter()
+        .any(|s| !s.outline.is_empty() || !s.defects.is_empty());
+    if fixed_edges {
+        job.clearance.max(job.edge_clearance)
+    } else {
+        job.clearance
+    }
+}
+
+/// How far a rectangular sheet's usable rectangle grows on each side (shrinks
+/// when negative) in the constructor's collision model, as the sheet search's
+/// strip does: jagua deflates the rectangle's walls by exactly half the
+/// separation and keeps `(clearance + guard) / 2` of each part's inflation, so
+/// the real gap to the usable edge covers the edge clearance. Remnant outlines
+/// stay in place.
+fn edge_expansion(job: &Job, stock: &Stock, separation: f64) -> f64 {
+    if !stock.outline.is_empty() {
+        return 0.0;
+    }
+    let guard = conversion_guard(job);
+    (separation_clearance(job) + guard) / 2.0 + separation / 2.0 - (job.edge_clearance + guard)
+}
+
+/// The collision containers of one stock size: a rectangular sheet's usable
+/// rectangle grown by `expansion`, or each remnant outline with its margins
+/// as zones.
+fn container_regions(
+    stock: &Stock,
+    index: usize,
+    expansion: f64,
+    separation: f64,
+    importer: &Importer,
+) -> Result<Vec<Container>> {
     let mut zones: Vec<_> = stock
         .defects
         .iter()
@@ -575,6 +617,25 @@ fn container_regions(stock: &Stock, index: usize, importer: &Importer) -> Result
         })
         .collect();
     let m = stock.margins;
+    if stock.outline.is_empty() {
+        let width = stock.width - m.left - m.right + 2.0 * expansion;
+        let height = stock.height - m.bottom - m.top + 2.0 * expansion;
+        ensure!(
+            width > separation && height > separation,
+            "sheet margins and clearances leave no usable area"
+        );
+        let container = ExtContainer {
+            id: index as u64,
+            shape: ExtShape::Rectangle {
+                x_min: (m.left - expansion) as f32,
+                y_min: (m.bottom - expansion) as f32,
+                width: width as f32,
+                height: height as f32,
+            },
+            zones,
+        };
+        return Ok(vec![importer.import_container(&container)?]);
+    }
     for (x, y, w, h) in [
         (0.0, 0.0, m.left, stock.height),
         (stock.width - m.right, 0.0, m.right, stock.height),
@@ -620,34 +681,22 @@ fn container_regions(stock: &Stock, index: usize, importer: &Importer) -> Result
             }
         }
     }
-    let outer = if stock.outline.is_empty() {
-        vec![(
-            ExtShape::Rectangle {
-                x_min: 0.0,
-                y_min: 0.0,
-                width: stock.width as f32,
-                height: stock.height as f32,
-            },
-            vec![],
-        )]
-    } else {
-        stock
-            .outline
-            .iter()
-            .map(|p| {
-                (
-                    shape(&p.outer),
-                    p.holes
-                        .iter()
-                        .map(|h| ExtQualityZone {
-                            quality: 0,
-                            shape: shape(h),
-                        })
-                        .collect::<Vec<_>>(),
-                )
-            })
-            .collect()
-    };
+    let outer: Vec<_> = stock
+        .outline
+        .iter()
+        .map(|p| {
+            (
+                shape(&p.outer),
+                p.holes
+                    .iter()
+                    .map(|h| ExtQualityZone {
+                        quality: 0,
+                        shape: shape(h),
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        })
+        .collect();
     outer
         .into_iter()
         .map(|(shape, holes)| {
@@ -1009,6 +1058,8 @@ pub struct PreparedJob<'a> {
     containers: Vec<Vec<Container>>,
     guard: f64,
     separation: f64,
+    /// Per stock, how far its walls move outward: [`edge_expansion`].
+    expansions: Vec<f64>,
     notes: Vec<String>,
     /// Per part, the free-rotation angles at which it fits, scanned on first need.
     fitting: Vec<OnceLock<Fitting>>,
@@ -1049,7 +1100,12 @@ impl<'a> PreparedJob<'a> {
         let guard = conversion_guard(job);
         // Covers f32 rounding, jagua's inscribed round joins and its short-edge
         // removal before allowing contact placements.
-        let separation = engine_separation(job, job.clearance.max(job.edge_clearance));
+        let separation = engine_separation(job, separation_clearance(job));
+        let expansions: Vec<f64> = job
+            .stocks
+            .iter()
+            .map(|s| edge_expansion(job, s, separation))
+            .collect();
         let importer = Importer::new(
             CDEConfig {
                 item_surrogate_config: SPSurrogateConfig {
@@ -1105,7 +1161,7 @@ impl<'a> PreparedJob<'a> {
                 if s.count == Some(0) {
                     Ok(Vec::new())
                 } else {
-                    container_regions(s, i, &importer)
+                    container_regions(s, i, expansions[i], separation, &importer)
                 }
             })
             .collect::<Result<_>>()?;
@@ -1118,6 +1174,7 @@ impl<'a> PreparedJob<'a> {
             containers,
             guard,
             separation,
+            expansions,
             notes,
         })
     }
@@ -1132,8 +1189,8 @@ impl<'a> PreparedJob<'a> {
     /// Fail with [`Unfit`] when a part's collision outline fits no stock region
     /// at any of its construction angles, so that no search can place it and an
     /// all-parts job cannot be completed; fill modes leave such parts out.
-    /// The test uses the constructor's conservative outlines and separation, so
-    /// it keeps the larger of the part and edge spacing from the sheet edges.
+    /// The test uses the constructor's conservative outlines and separation, and
+    /// keeps the edge spacing from a rectangular sheet's usable edges.
     /// A free part fits if it fits at a grid angle or at an angle the scan finds,
     /// and is named only when the scan rules out every angle; a fit narrower than
     /// f32 can resolve is left to the search. Parts that pass may still fail to
@@ -1171,7 +1228,7 @@ impl<'a> PreparedJob<'a> {
     fn search_bounds(&self, stock: usize, container: &Container) -> [f32; 4] {
         let b = container.outer_cd().bbox();
         let s = &self.job.stocks[stock];
-        let half = self.separation / 2.0;
+        let half = self.separation / 2.0 - self.expansions[stock];
         [
             b.x_min.max((s.margins.left + half) as f32),
             b.y_min.max((s.margins.bottom + half) as f32),
@@ -1685,6 +1742,43 @@ mod fit_tests {
             .unwrap();
         assert_eq!(angles[..4], [0.0, 90.0, 180.0, 270.0]);
         angles[4..].to_vec()
+    }
+
+    /// A square on a 100 mm sheet with 1 mm margins, 98 mm usable.
+    fn square_job(side: f64, clearance: f64, edge_clearance: f64) -> Job {
+        let mut source = single(rectangle(0.0, 0.0, side, side), false, 100.0, 100.0);
+        source.stocks[0].margins = Margins {
+            left: 1.0,
+            right: 1.0,
+            bottom: 1.0,
+            top: 1.0,
+        };
+        source.parts[0].rotations = Rotations::List { degrees: vec![0.0] };
+        source.clearance = clearance;
+        source.edge_clearance = edge_clearance;
+        source
+    }
+
+    fn fits_and_constructs(source: &Job) -> bool {
+        let prepared = PreparedJob::new(source).unwrap();
+        if prepared.ensure_parts_fit(Options::default()).is_err() {
+            return false;
+        }
+        let construction = prepared.construct(Options::default()).unwrap();
+        assert!(construction.complete);
+        true
+    }
+
+    #[test]
+    fn rectangular_sheets_keep_only_the_edge_spacing_from_their_usable_edges() {
+        // 1 mm part spacing and no edge spacing: a 97.9 mm square fits the
+        // 98 mm usable square, with only the conversion guard to spare.
+        assert!(fits_and_constructs(&square_job(97.0, 1.0, 0.0)));
+        assert!(fits_and_constructs(&square_job(97.9, 1.0, 0.0)));
+        assert!(!fits_and_constructs(&square_job(98.1, 1.0, 0.0)));
+        // An edge spacing larger than the part spacing is still kept.
+        assert!(fits_and_constructs(&square_job(89.9, 1.0, 4.0)));
+        assert!(!fits_and_constructs(&square_job(90.1, 1.0, 4.0)));
     }
 
     #[test]

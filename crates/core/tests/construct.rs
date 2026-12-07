@@ -550,10 +550,11 @@ fn free_parts_that_fit_at_a_grid_angle_search_exactly_the_grid() {
 }
 
 /// Room the constructor needs around this strip beyond what it needed on
-/// jagua-rs 1.1.0: twice the growth of the engine separation (0.0039 to
-/// 0.0456 mm for a 1020 mm part without spacing), which keeps the collision
-/// outlines' margin through jagua-rs 2.0's short-edge removal.
-const ENGINE_ROOM: f64 = 0.083341;
+/// jagua-rs 1.1.0: the growth of the engine separation (0.0039 to 0.0456 mm
+/// for a 1020 mm part without spacing), which keeps the collision outlines'
+/// margin through jagua-rs 2.0's short-edge removal. The part's inflation
+/// takes it; the sheet's walls move out by their deflation's growth.
+const ENGINE_ROOM: f64 = 0.041690;
 
 /// The issue's strip without spacing, on a sheet `slack` larger each way than
 /// the strip's bounding box at 3600/251 degrees (about 14.34).
