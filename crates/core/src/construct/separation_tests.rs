@@ -179,7 +179,7 @@ fn required_margin(job: &Job, required: f64) -> f64 {
 fn part_collision_outlines_keep_half_the_spacing_and_guard() {
     for job in jobs() {
         let prepared = PreparedJob::new(&job).unwrap();
-        let needed = required_margin(&job, job.clearance.max(job.edge_clearance));
+        let needed = required_margin(&job, separation_clearance(&job));
         for (part, item) in job.parts.iter().zip(&prepared.items) {
             let (dx, dy) = item.shape_orig().pre_transform.translation();
             let original: Vec<P> = part.geometry[0]

@@ -576,6 +576,7 @@ fn separation_clearance(job: &Job) -> f64 {
     let fixed_edges = job
         .stocks
         .iter()
+        .filter(|s| s.count != Some(0))
         .any(|s| !s.outline.is_empty() || !s.defects.is_empty());
     if fixed_edges {
         job.clearance.max(job.edge_clearance)
@@ -584,28 +585,49 @@ fn separation_clearance(job: &Job) -> f64 {
     }
 }
 
-/// How far a rectangular sheet's usable rectangle grows on each side (shrinks
-/// when negative) in the constructor's collision model, as the sheet search's
-/// strip does: jagua deflates the rectangle's walls by exactly half the
-/// separation and keeps `(clearance + guard) / 2` of each part's inflation, so
-/// the real gap to the usable edge covers the edge clearance. Remnant outlines
-/// stay in place.
-fn edge_expansion(job: &Job, stock: &Stock, separation: f64) -> f64 {
-    if !stock.outline.is_empty() {
-        return 0.0;
+/// The constructor's jagua separation and the clearances it must keep.
+#[derive(Clone, Copy, Debug)]
+struct Spacing {
+    /// Jagua's minimum item separation.
+    separation: f64,
+    /// The clearance the separation keeps: [`separation_clearance`].
+    kept: f64,
+    edge: f64,
+    guard: f64,
+}
+
+impl Spacing {
+    fn new(job: &Job) -> Self {
+        let kept = separation_clearance(job);
+        Self {
+            separation: engine_separation(job, kept),
+            kept,
+            edge: job.edge_clearance,
+            guard: conversion_guard(job),
+        }
     }
-    let guard = conversion_guard(job);
-    (separation_clearance(job) + guard) / 2.0 + separation / 2.0 - (job.edge_clearance + guard)
+
+    /// How far a rectangular sheet's usable rectangle grows on each side
+    /// (shrinks when negative) in the collision model, as the sheet search's
+    /// strip does: jagua deflates the rectangle's walls by exactly half the
+    /// separation and keeps `(kept + guard) / 2` of each part's inflation, so
+    /// the real gap to the usable edge covers the edge clearance. Remnant
+    /// outlines stay in place.
+    fn expansion(&self, stock: &Stock) -> f64 {
+        if !stock.outline.is_empty() {
+            return 0.0;
+        }
+        (self.kept + self.guard) / 2.0 + self.separation / 2.0 - (self.edge + self.guard)
+    }
 }
 
 /// The collision containers of one stock size: a rectangular sheet's usable
-/// rectangle grown by `expansion`, or each remnant outline with its margins
-/// as zones.
+/// rectangle grown by its [`Spacing::expansion`], or each remnant outline
+/// with its margins as zones.
 fn container_regions(
     stock: &Stock,
     index: usize,
-    expansion: f64,
-    separation: f64,
+    spacing: &Spacing,
     importer: &Importer,
 ) -> Result<Vec<Container>> {
     let mut zones: Vec<_> = stock
@@ -618,11 +640,16 @@ fn container_regions(
         .collect();
     let m = stock.margins;
     if stock.outline.is_empty() {
+        let expansion = spacing.expansion(stock);
         let width = stock.width - m.left - m.right + 2.0 * expansion;
         let height = stock.height - m.bottom - m.top + 2.0 * expansion;
         // A size too small for the edge spacing takes no parts, as one with no
-        // sheets left; the fit check names a part that fits no size.
-        if width <= separation || height <= separation {
+        // sheets left; the fit check names a part that fits no size. Jagua
+        // deflates the rectangle by the separation and then drops edges shorter
+        // than a share of its diameter, so a sliver it would reduce to a line
+        // counts as too small too.
+        let shortest = 4.0 * SHORT_EDGE_RATIO * width.hypot(height);
+        if width - spacing.separation <= shortest || height - spacing.separation <= shortest {
             return Ok(vec![]);
         }
         let container = ExtContainer {
@@ -1101,12 +1128,9 @@ impl<'a> PreparedJob<'a> {
         let guard = conversion_guard(job);
         // Covers f32 rounding, jagua's inscribed round joins and its short-edge
         // removal before allowing contact placements.
-        let separation = engine_separation(job, separation_clearance(job));
-        let expansions: Vec<f64> = job
-            .stocks
-            .iter()
-            .map(|s| edge_expansion(job, s, separation))
-            .collect();
+        let spacing = Spacing::new(job);
+        let separation = spacing.separation;
+        let expansions: Vec<f64> = job.stocks.iter().map(|s| spacing.expansion(s)).collect();
         let importer = Importer::new(
             CDEConfig {
                 item_surrogate_config: SPSurrogateConfig {
@@ -1162,7 +1186,7 @@ impl<'a> PreparedJob<'a> {
                 if s.count == Some(0) {
                     Ok(Vec::new())
                 } else {
-                    container_regions(s, i, expansions[i], separation, &importer)
+                    container_regions(s, i, &spacing, &importer)
                 }
             })
             .collect::<Result<_>>()?;
@@ -1794,6 +1818,24 @@ mod fit_tests {
         offcut.margins = Margins::default();
         source.stocks.push(offcut);
         assert!(fits_and_constructs(&source));
+    }
+
+    #[test]
+    fn a_size_just_too_small_for_the_edge_spacing_takes_no_parts() {
+        // A 3 m offcut about as narrow as twice the 5 mm edge spacing: jagua
+        // would reduce its deflated rectangle to a line. Every width leaves the
+        // squares to the 100 mm sheet.
+        for step in 0..=60 {
+            let mut source = square_job(20.0, 0.0, 5.0);
+            source.parts[0].quantity = 2;
+            let mut offcut = source.stocks[0].clone();
+            offcut.id = "offcut".into();
+            (offcut.width, offcut.height) = (10.0 + f64::from(step) * 0.001, 3000.0);
+            offcut.margins = Margins::default();
+            offcut.count = Some(1);
+            source.stocks.insert(0, offcut);
+            assert!(fits_and_constructs(&source), "offcut width step {step}");
+        }
     }
 
     #[test]
