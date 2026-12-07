@@ -41,6 +41,10 @@ enum Command {
         /// Supply the flag without values to disable stock-outline discovery.
         #[arg(long, value_delimiter = ',', num_args = 0..)]
         sheet_layers: Option<Vec<String>>,
+        /// Keep each part's colours and the unselected elements inside it (score
+        /// lines, engraves), and write them back in SVG exports.
+        #[arg(long)]
+        keep_artwork: bool,
     },
     /// Nest a library JSON or .lbrn/.lbrn2 project and write the layout and exports.
     Nest {
@@ -398,6 +402,7 @@ fn main() -> Result<()> {
             layers,
             colors,
             sheet_layers,
+            keep_artwork,
         } => {
             let mut options = nestbolt_core::import::Options {
                 tolerance,
@@ -405,6 +410,7 @@ fn main() -> Result<()> {
                 layers,
                 colors,
                 sheet_layers,
+                keep_artwork,
                 ..Default::default()
             };
             if let Some(u) = svg_user_unit_mm {

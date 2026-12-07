@@ -10,7 +10,7 @@ use std::fmt::Write as _;
 use anyhow::{Context, Result, ensure};
 use nestbolt_validator::job::{Job, Layout};
 
-use crate::artwork::Artwork;
+use crate::artwork::{Artwork, Mark, Paint};
 use crate::curves::{Affine, Contour, Segment};
 
 /// Exact outlines of one part type: an outer contour and its holes, with the
@@ -200,6 +200,80 @@ pub(crate) fn placed(
     Ok((out, stock.width * scale, stock.height * scale))
 }
 
+/// The artwork of each placement on a sheet, in sheet coordinates (Y up),
+/// keyed like the placements of [`placed`].
+fn placed_artwork(
+    job: &Job,
+    layout: &Layout,
+    sheet_id: &str,
+    curves: &HashMap<String, Outline>,
+) -> HashMap<String, Artwork> {
+    let scale = job.units.to_mm();
+    layout
+        .placements
+        .iter()
+        .filter(|p| p.sheet_id == sheet_id)
+        .filter_map(|p| {
+            let artwork = curves.get(&p.part_id)?.artwork.as_ref()?;
+            let a = Affine::placement(&p.transform).then(Affine::scale(scale));
+            let placed = Artwork {
+                outer_color: artwork.outer_color.clone(),
+                hole_colors: artwork.hole_colors.clone(),
+                marks: artwork.marks.iter().map(|m| m.transformed(&a)).collect(),
+            };
+            Some((format!("{}#{}", p.part_id, p.copy_index), placed))
+        })
+        .collect()
+}
+
+/// An SVG paint for a source colour; DXF colour numbers have none.
+fn svg_color(color: &str) -> Option<&str> {
+    color.starts_with('#').then_some(color)
+}
+
+/// One SVG path element; `color` overrides the group's stroke.
+fn svg_element(out: &mut String, id: &str, stroke: Option<&str>, d: &str) -> Result<()> {
+    match stroke {
+        Some(color) => writeln!(
+            out,
+            r#"<path id="{}" stroke="{color}" d="{}"/>"#,
+            xml_escape(id),
+            d.trim_end()
+        )?,
+        None => writeln!(
+            out,
+            r#"<path id="{}" d="{}"/>"#,
+            xml_escape(id),
+            d.trim_end()
+        )?,
+    }
+    Ok(())
+}
+
+/// A mark's sub-paths, flipped to SVG's Y axis, as one path element.
+fn svg_mark(out: &mut String, id: &str, mark: &Mark, flip: &Affine) -> Result<()> {
+    let mut d = String::new();
+    for path in &mark.paths {
+        let end = path.segments.last().map_or(path.start, Segment::end);
+        svg_path(
+            &path.transformed(flip),
+            &mut d,
+            same_as_written(path.start, end),
+        );
+    }
+    match (mark.paint, svg_color(&mark.color)) {
+        (Paint::Fill, color) => writeln!(
+            out,
+            r#"<path id="{}" fill="{}" stroke="none" fill-rule="evenodd" d="{}"/>"#,
+            xml_escape(id),
+            color.unwrap_or("#000000"),
+            d.trim_end()
+        )?,
+        (Paint::Stroke, color) => svg_element(out, id, color, &d)?,
+    }
+    Ok(())
+}
+
 fn placed_with_review(
     job: &Job,
     layout: &Layout,
@@ -312,6 +386,7 @@ pub fn svg_with_review_paths(
     review: &ReviewPaths,
 ) -> Result<String> {
     let (parts, width, height) = placed_with_review(job, layout, sheet_id, curves, review)?;
+    let artwork = placed_artwork(job, layout, sheet_id, curves);
     let flip = Affine {
         m: [[1.0, 0.0], [0.0, -1.0]],
         t: [0.0, height],
@@ -345,6 +420,26 @@ pub fn svg_with_review_paths(
         if contours.is_empty() {
             continue;
         }
+        let art = artwork.get(&id);
+        // A part with artwork keeps its contours' source colours, unless
+        // review toolpaths replaced its contours.
+        if let Some(art) = art
+            && review.original_cuts.is_empty()
+            && contours.len() == 1 + art.hole_colors.len()
+        {
+            writeln!(out, r#"<g id="{}">"#, xml_escape(&id))?;
+            let colors = std::iter::once(&art.outer_color).chain(&art.hole_colors);
+            for (index, (c, color)) in contours.iter().zip(colors).enumerate() {
+                let mut d = String::new();
+                svg_path(&c.transformed(&flip), &mut d, true);
+                svg_element(&mut out, &format!("{id}-cut-{index}"), svg_color(color), &d)?;
+            }
+            for (index, mark) in art.marks.iter().enumerate() {
+                svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &flip)?;
+            }
+            out.push_str("</g>\n");
+            continue;
+        }
         let mut d = String::new();
         for (index, c) in contours.iter().enumerate() {
             let closed = review
@@ -359,6 +454,9 @@ pub fn svg_with_review_paths(
             xml_escape(&id),
             d.trim_end()
         )?;
+        for (index, mark) in art.iter().flat_map(|a| a.marks.iter().enumerate()) {
+            svg_mark(&mut out, &format!("{id}-mark-{index}"), mark, &flip)?;
+        }
     }
     out.push_str("</g>\n");
     for (layer, paths) in [

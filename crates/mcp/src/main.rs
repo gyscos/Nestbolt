@@ -52,6 +52,9 @@ struct ImportParams {
     colors: Option<Vec<String>>,
     /// Stock-outline layers offered separately from parts (defaults to SHEET).
     sheet_layers: Option<Vec<String>>,
+    /// Keep each part's colours and the unselected elements inside it (score
+    /// lines, engraves), and write them back in SVG exports (default false).
+    keep_artwork: Option<bool>,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -268,6 +271,7 @@ impl Nestbolt {
                 layers: p.layers,
                 colors: p.colors,
                 sheet_layers: p.sheet_layers,
+                keep_artwork: p.keep_artwork.unwrap_or(false),
                 ..Default::default()
             };
             if let Some(t) = p.tolerance_mm {
